@@ -9,16 +9,20 @@ import {
     exportToExcel, formatFileSize, importFromExcel, showConfirm, safeToDate
 } from '../utils.js';
 
-// Thời điểm tạo phiếu: "dd/mm/yyyy HH:mm" nếu có createdAt, nếu không thì chỉ ngày giao dịch
+// Ngày giờ hiển thị của phiếu: ngày lấy theo ngày thực thu/chi (t.date), giờ lấy theo lúc tạo phiếu (createdAt)
 function formatTransactionCreatedAt(t) {
-    if (t.createdAt) {
-        const d = safeToDate(t.createdAt);
-        if (d instanceof Date && !isNaN(d.getTime())) {
-            const p = n => String(n).padStart(2, '0');
-            return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
-        }
+    const p = n => String(n).padStart(2, '0');
+    const created = t.createdAt ? safeToDate(t.createdAt) : null;
+    const hasCreated = created instanceof Date && !isNaN(created.getTime());
+    const timePart = hasCreated ? ` ${p(created.getHours())}:${p(created.getMinutes())}` : '';
+    if (t.date) {
+        const datePart = formatDateForDisplay(t.date).replace(/-/g, '/');
+        if (datePart) return datePart + timePart;
     }
-    return t.date ? formatDateForDisplay(t.date).replace(/-/g, '/') : '';
+    if (hasCreated) {
+        return `${p(created.getDate())}/${p(created.getMonth() + 1)}/${created.getFullYear()}${timePart}`;
+    }
+    return '';
 }
 
 // --- BIẾN CỤC BỘ CHO MODULE ---
