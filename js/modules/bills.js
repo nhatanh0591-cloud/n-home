@@ -241,6 +241,12 @@ function applyBillFilters() {
     if (statusFilter) {
         if (statusFilter === 'termination') {
             bills = bills.filter(bill => bill.isTerminationBill === true);
+        } else if (statusFilter === 'partial') {
+            bills = bills.filter(bill => {
+                if (bill.isTerminationBill) return false;
+                const paid = bill.paidAmount || 0;
+                return paid > 0 && paid < (bill.totalAmount || 0);
+            });
         } else {
             bills = bills.filter(bill => !bill.isTerminationBill && bill.status === statusFilter);
         }
