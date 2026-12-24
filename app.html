@@ -6227,6 +6227,13 @@
                     pdf.addPage([PAGE_W, PAGE_H], 'p');
                     cursor.y = 0;
                 }
+                // Tiêu đề (ĐIỀU x / mục cần giữ liền nội dung) không được nằm trơ trọi ở cuối trang:
+                // nếu chỗ trống còn lại < ~4 dòng thì sang trang mới trước khi in tiêu đề.
+                if (node.tagName === 'P' && node.style && node.style.pageBreakAfter === 'avoid'
+                    && cursor.y > 0 && contentH - cursor.y < 60) {
+                    pdf.addPage([PAGE_W, PAGE_H], 'p');
+                    cursor.y = 0;
+                }
                 if (node.tagName === 'TABLE') {
                     await _drawSignatureBlock(pdf, geo, cursor, landlordSigDataUrl, tenantSigDataUrl);
                 } else if (node.tagName === 'DIV' && node.children.length === 0) {
@@ -6244,6 +6251,63 @@
             if (sigContainer && contractSignedData) {
                 sigContainer.innerHTML = `<img src="${contractSignedData.signatureImage}" style="width:100%;height:130px;object-fit:contain;object-position:center;display:block;">`;
             }
+        }
+
+        // Đọc số tiền thành chữ tiếng Việt, vd 5300000 -> "Năm triệu ba trăm nghìn đồng"
+        function vnMoneyToWords(num) {
+            num = Math.round(Number(num) || 0);
+            if (num <= 0) return '';
+            const d = ['không','một','hai','ba','bốn','năm','sáu','bảy','tám','chín'];
+            const read3 = (n, full) => {
+                const tr = Math.floor(n / 100), ch = Math.floor((n % 100) / 10), dv = n % 10;
+                const r = [];
+                if (full || tr > 0) r.push(d[tr] + ' trăm');
+                if (ch > 1) {
+                    r.push(d[ch] + ' mươi');
+                    if (dv === 1) r.push('mốt');
+                    else if (dv === 5) r.push('lăm');
+                    else if (dv === 4) r.push('tư');
+                    else if (dv > 0) r.push(d[dv]);
+                } else if (ch === 1) {
+                    r.push('mười');
+                    if (dv === 5) r.push('lăm');
+                    else if (dv > 0) r.push(d[dv]);
+                } else if (dv > 0) {
+                    if (full || tr > 0) r.push('lẻ');
+                    r.push(d[dv]);
+                }
+                return r.join(' ');
+            };
+            const units = ['', ' nghìn', ' triệu'];
+            const groups = [];
+            let n = num;
+            while (n > 0) { groups.push(n % 1000); n = Math.floor(n / 1000); }
+            const parts = [];
+            for (let i = groups.length - 1; i >= 0; i--) {
+                const g = groups[i];
+                if (g === 0 && !(i > 0 && i % 3 === 0 && parts.length)) continue;
+                const unit = (i > 0 && i % 3 === 0) ? ' tỷ' : units[i % 3];
+                parts.push((g ? read3(g, i < groups.length - 1) : '') + unit);
+            }
+            const text = parts.join(' ').replace(/\s+/g, ' ').trim() + ' đồng';
+            return text.charAt(0).toUpperCase() + text.slice(1);
+        }
+        // "5.300.000 đồng (Bằng chữ: Năm triệu ba trăm nghìn đồng)"
+        function vnMoneyWithWords(n, suffix = '') {
+            if (!n) return '<strong>............................ đồng' + suffix + '</strong>';
+            return `<strong>${new Intl.NumberFormat('vi-VN').format(n)} đồng${suffix}</strong> (Bằng chữ: ${vnMoneyToWords(n)}${suffix})`;
+        }
+
+        // Số người ở = số lượng của dịch vụ nước tính theo người trong hợp đồng
+        function getContractPeopleCount(contract, servicesList) {
+            const details = contract?.serviceDetails || [];
+            const water = details.find(d => {
+                const svc = (servicesList || []).find(s => s.id === d.serviceId);
+                if (!svc) return false;
+                const unit = String(svc.unit || '').toLowerCase();
+                return String(svc.name || '').toLowerCase().includes('nước') && (unit.includes('người') || unit === 'person');
+            });
+            return water ? (water.quantity || 1) : '____';
         }
 
         function buildA4ContractHtml(contract, building, customer, tenantSigDataUrl, landlordSigSrc) {
@@ -6293,6 +6357,7 @@
             const fmtMoney = (n) => n ? new Intl.NumberFormat('vi-VN').format(n) : '............................';
             const rentPrice = fmtMoney(contract.rentPrice || contract.roomPrice);
             const deposit = fmtMoney(contract.deposit);
+            const peopleCount = getContractPeopleCount(contract, services);
             let servicesRows = '';
             if (contract.serviceDetails && contract.serviceDetails.length > 0) {
                 contract.serviceDetails.forEach(detail => {
@@ -6303,15 +6368,17 @@
                     const nl = svcName.toLowerCase();
                     const unit = (svc.unit || '').toLowerCase();
                     if (nl.includes('điện') || unit === 'kwh') {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/kWh (theo chỉ số công tơ).\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/kWh (theo chỉ số công tơ).\n`;
                     } else if (unit === 'm3' || unit === 'm³') {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/m³ (theo chỉ số đồng hồ).\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/m³ (theo chỉ số đồng hồ).\n`;
                     } else if (nl.includes('xe') || nl.includes('parking')) {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/xe/tháng.\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/xe/tháng.\n`;
                     } else if (unit === 'person' || (nl.includes('nước') && unit !== 'm3' && unit !== 'm³')) {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/người.\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/người/tháng.\n`;
                     } else {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/phòng.\n`;
+                        servicesRows += /dịch vụ chung/i.test(svcName)
+                            ? `- Phí quản lý, tiện ích tòa nhà: ${priceStr} đồng/phòng/tháng.\n`
+                            : `- ${svcName}: ${priceStr} đồng/phòng/tháng.\n`;
                     }
                 });
             }
@@ -6323,7 +6390,7 @@
             const ind = 'margin-left:18pt;margin-bottom:1pt;';
             const hd = 'margin-top:3pt;margin-bottom:1pt;';
             const sp = '<div style="height:10pt;"></div>';
-            if (!servicesRows) servicesRows = '- Điện: 4.000 VNĐ/kWh (theo chỉ số công tơ).\n- Nước: 100.000 VNĐ/người.\n- Dịch vụ chung (rác, Internet): 100.000 VNĐ/phòng.\n';
+            if (!servicesRows) servicesRows = '- Điện: 4.000 đồng/kWh (theo chỉ số công tơ).\n- Nước: 100.000 đồng/người/tháng.\n- Phí quản lý, tiện ích tòa nhà: 100.000 đồng/phòng/tháng.\n';
             let servicesHtml = servicesRows.split('\n').filter(l => l.trim()).map(line =>
                 `<p style="${ind}${mb3}">${line.trim()}</p>`
             ).join('\n');
@@ -6338,8 +6405,8 @@
   <p style="text-align:center;margin-bottom:2pt;">─────────────────────────────────</p>
   <p style="text-align:center;font-weight:700;font-size:15pt;margin-bottom:3pt;">HỢP ĐỒNG THUÊ PHÒNG</p>
 </div>
-<p style="font-style:italic;${mb3}">- Căn cứ Bộ Luật Dân sự 2015 (số 91/2015/QH13); Luật Nhà ở 2023 (số 27/2023/QH15); Luật Cư trú 2020; Bộ Luật Tố tụng Dân sự 2015 và các văn bản pháp luật liên quan;</p>
-<p style="font-style:italic;${mb3}">- Căn cứ vào nhu cầu và thỏa thuận của hai bên;</p>
+<p style="font-style:italic;${mb3}">- Căn cứ Bộ luật Dân sự 2015 (số 91/2015/QH13); Luật Nhà ở 2023 (số 27/2023/QH15); Luật Cư trú 2020 (số 68/2020/QH14) và các văn bản pháp luật liên quan;</p>
+<p style="font-style:italic;${mb3}">- Căn cứ vào nhu cầu và thỏa thuận của hai bên.</p>
 ${sp}
 <p style="font-style:italic;${mb3}">Hôm nay, ngày ${signDay} tháng ${signMonth} năm ${signYear}, tại TP. Hồ Chí Minh, hai bên cùng ký kết hợp đồng thuê phòng với các điều khoản sau:</p>
 ${sp}
@@ -6350,6 +6417,7 @@ ${sp}
 <p style="${mb3}"><strong>CCCD:</strong> 072091000145</p>
 <p style="${mb3}"><strong>Địa chỉ thường trú:</strong> Tổ 1, Ấp 4, Xã Châu Thành, Tỉnh Tây Ninh</p>
 <p style="${mb3}"><strong>Địa chỉ cho thuê:</strong> ${address}</p>
+<p style="${mb3}"><strong>Tư cách cho thuê:</strong> Bên được ủy quyền cho thuê hợp pháp</p>
 ${sp}
 
 <p style="font-weight:700;${hd}">II. BÊN THUÊ (Bên B):</p>
@@ -6360,119 +6428,135 @@ ${sp}
 <p style="${mb3}"><strong>Số điện thoại:</strong> ${tenantPhone}</p>
 ${sp}
 
-<p style="${mb3}">Hai bên thống nhất gọi chung là "Các Bên" và cùng đồng ý thực hiện hợp đồng như sau:</p>
-${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 1. ĐỐI TƯỢNG HỢP ĐỒNG</p>
-<p style="font-weight:700;${mb3}">1.1 Tài sản cho thuê:</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 1. ĐỐI TƯỢNG HỢP ĐỒNG</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">1.1 Tài sản cho thuê:</p>
 <p style="${mb3}">01 phòng tại tòa nhà số ${address}</p>
-<p style="${mb3}">- Mã phòng: ${roomCode} &nbsp;&nbsp; Tầng: ${floor}</p>
+<p style="${mb3}">- Mã phòng: ${roomCode} – ${floor}</p>
 <p style="${mb3}"><strong>1.2 Mục đích thuê:</strong> Để ở.</p>
-<p style="${mb3}"><strong>1.3 Thời hạn thuê:</strong> ${durationMonths} tháng, từ ngày ${startDateStr} đến hết ngày ${endDateStr}</p>
+<p style="${mb3}"><strong>1.3 Thời hạn thuê:</strong> Từ ngày ${startDateStr} đến hết ngày ${endDateStr}</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 2. TIỀN ĐẶT CỌC</p>
-<p style="font-style:italic;${mb3}">(Căn cứ Điều 328 Bộ Luật Dân sự 2015)</p>
-<p style="${mb3}"><strong>2.1</strong> Bên B đặt cọc cho Bên A số tiền: <strong>${deposit} (VNĐ)</strong> làm bảo đảm thực hiện hợp đồng. Tiền cọc không sinh lãi và được Bên A giữ đến khi hợp đồng chấm dứt.</p>
-<p style="${mb3}"><strong>2.2</strong> Tiền cọc không được Bên B sử dụng để khấu trừ hay bù trừ bất kỳ khoản nghĩa vụ nào trong thời gian thuê, bao gồm tiền thuê, tiền điện, tiền nước, phí dịch vụ, chi phí sửa chữa, bồi thường thiệt hại hoặc bất kỳ khoản nào khác phát sinh theo hợp đồng này. Bên B phải thanh toán toàn bộ các nghĩa vụ trên một cách độc lập và đầy đủ trước khi tiền cọc được hoàn trả.</p>
-<p style="${mb3}"><strong>2.3</strong> Tiền cọc được hoàn trả trong vòng 3 ngày sau khi chấm dứt hợp đồng, với điều kiện:</p>
-<p style="${ind}">- Bên B bàn giao phòng đúng hiện trạng và tiêu chuẩn hoàn trả theo Điều 7 của hợp đồng này.</p>
-<p style="${ind}${mb3}">- Bên B đã thanh toán đầy đủ tiền thuê, điện, nước và các chi phí phát sinh.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 2. TIỀN ĐẶT CỌC</p>
+<p style="font-style:italic;${mb3}">(Căn cứ Điều 328 Bộ luật Dân sự 2015)</p>
+<p style="${mb3}"><strong>2.1</strong> Bên B đặt cọc cho Bên A số tiền: ${vnMoneyWithWords(contract.deposit)} làm bảo đảm thực hiện hợp đồng. Tiền cọc không sinh lãi và được Bên A giữ đến khi hợp đồng chấm dứt.</p>
+<p style="${mb3}"><strong>2.2</strong> Bên B không được dùng tiền cọc để trả tiền thuê, điện, nước, phí quản lý hằng tháng. Khi chấm dứt hợp đồng, Bên A được khấu trừ từ tiền cọc các khoản Bên B còn nợ và chi phí khắc phục hư hỏng (nếu có); phần còn lại hoàn trả cho Bên B.</p>
+<p style="${mb3}"><strong>2.3</strong> Tiền cọc được hoàn trả trong 03 (ba) ngày làm việc kể từ ngày hợp đồng chấm dứt, với điều kiện Bên B đã bàn giao phòng cho Bên A.</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 3. GIÁ THUÊ VÀ PHỤ PHÍ</p>
-<p style="${mb3}"><strong>3.1 Giá thuê:</strong> <strong>${rentPrice} (VNĐ)/tháng.</strong></p>
-<p style="font-weight:700;${mb3}">3.2 Phụ phí hàng tháng:</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 3. GIÁ THUÊ VÀ PHỤ PHÍ</p>
+<p style="${mb3}"><strong>3.1 Giá thuê:</strong> ${vnMoneyWithWords(contract.rentPrice || contract.roomPrice, '/tháng')}, không điều chỉnh trong thời hạn thuê.</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">3.2 Phụ phí hằng tháng:</p>
 ${servicesHtml}
 
-<p style="font-weight:700;margin-top:0;margin-bottom:1pt;page-break-before:always;">ĐIỀU 4. PHƯƠNG THỨC THANH TOÁN VÀ HẬU QUẢ VI PHẠM</p>
-<p style="${mb3}"><strong>4.1</strong> Bên B thanh toán tiền thuê từ ngày 1 đến ngày 3 dương lịch hàng tháng bằng tiền mặt hoặc chuyển khoản vào tài khoản do Bên A chỉ định. Hóa đơn và thông tin thanh toán được cung cấp qua hệ thống tra cứu trực tuyến của Bên A, Bên B có thể tra cứu bất kỳ lúc nào bằng số điện thoại đã đăng ký trong hợp đồng. Bên B có trách nhiệm chủ động tra cứu và thanh toán đúng hạn; việc không tra cứu hóa đơn không được coi là lý do miễn trừ nghĩa vụ thanh toán.</p>
-<p style="${mb3}"><strong>4.2</strong> Bên B xác nhận và đồng ý rằng nếu vi phạm thời hạn thanh toán quá ngày 03 dương lịch, hợp đồng này tự động chấm dứt vào 00:01 ngày 04 dương lịch cùng tháng mà không cần thêm bất kỳ thông báo hay thủ tục nào. Trường hợp Bên B có thỏa thuận gia hạn thanh toán với Bên A, thỏa thuận đó chỉ có hiệu lực khi được Bên A xác nhận bằng văn bản hoặc tin nhắn Zalo/SMS; thời hạn gia hạn không vượt quá ngày Bên A chấp thuận và không làm thay đổi các điều khoản còn lại của hợp đồng. Thông báo qua Zalo hoặc SMS đến số điện thoại Bên B đã đăng ký có hiệu lực ngay khi gửi, không phụ thuộc vào việc Bên B có đọc hay không. Sau thời điểm chấm dứt, Bên B không còn tư cách pháp lý để tiếp tục cư trú, và việc tiếp tục lưu trú cấu thành hành vi chiếm hữu bất hợp pháp tài sản của Bên A. Bên A có quyền thực hiện toàn bộ các biện pháp sau:</p>
-<p style="${ind}"><strong>a.</strong> Đơn phương chấm dứt hợp đồng ngay lập tức. Bên B mất toàn bộ tiền cọc và không được hoàn trả dưới bất kỳ hình thức nào. Ngoài ra, Bên B vẫn có nghĩa vụ thanh toán đầy đủ toàn bộ các khoản phát sinh đến ngày thực tế bàn giao phòng, bao gồm: tiền thuê tháng vi phạm; tiền điện tính theo chỉ số công tơ thực tế; tiền nước và phí dịch vụ theo tháng hiện hành; mọi chi phí thiệt hại khác do Bên B gây ra (nếu có).</p>
-<p style="${ind}"><strong>b.</strong> Tạm dừng toàn bộ dịch vụ tiện ích do Bên A cung cấp bao gồm điện, nước, internet và vô hiệu hóa toàn bộ phương thức truy cập (khóa vân tay, khóa từ, mã số).</p>
-<p style="${ind}"><strong>c.</strong> Yêu cầu Bên B tự dọn toàn bộ tài sản cá nhân và bàn giao phòng trong vòng 24 giờ kể từ thời điểm hợp đồng chấm dứt.</p>
-<p style="${ind}"><strong>d.</strong> Trình báo Công an phường/xã nơi tọa lạc tòa nhà về hành vi chiếm hữu bất hợp pháp của Bên B và yêu cầu cơ quan công an hỗ trợ cưỡng chế bàn giao phòng theo quy định pháp luật. Bên B cam kết hợp tác đầy đủ với cơ quan công an trong quá trình giải quyết.</p>
-<p style="${ind}${mb3}"><strong>e.</strong> Khởi kiện ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh để yêu cầu cưỡng chế bàn giao phòng và thu hồi toàn bộ các khoản tiền nêu tại điểm a. Toàn bộ án phí và chi phí tố tụng do Bên B chịu.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 4. PHƯƠNG THỨC THANH TOÁN VÀ HẬU QUẢ VI PHẠM</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">4.1 Thời hạn và phương thức thanh toán</p>
+<p style="${ind}">- Bên B thanh toán tiền thuê từ ngày 01 đến hết ngày 03 dương lịch hằng tháng, bằng tiền mặt hoặc chuyển khoản vào tài khoản do Bên A chỉ định.</p>
+<p style="${ind}">- Ngày 01 dương lịch hằng tháng, Bên A cập nhật hóa đơn tiền nhà trên trang tra cứu trực tuyến (link tra cứu đã được gửi qua Zalo/SMS khi ký hợp đồng, Bên A đã hướng dẫn Bên B cách dùng). Bên B tra cứu bằng số điện thoại đã đăng ký tại hợp đồng này.</p>
+<p style="${ind}${mb3}">- Bên B phải chủ động tra cứu và thanh toán đúng hạn. Việc không tra cứu hóa đơn không phải là lý do để chậm thanh toán.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">4.2 Gia hạn thanh toán</p>
+<p style="${ind}">- Nếu không thể thanh toán đúng hạn, Bên B phải liên hệ Bên A chậm nhất hết ngày 03.</p>
+<p style="${ind}">- Việc gia hạn chỉ có hiệu lực khi Bên A đồng ý bằng văn bản hoặc tin nhắn Zalo/SMS, ghi rõ ngày hết hạn mới.</p>
+<p style="${ind}${mb3}">- Việc gia hạn không làm thay đổi các điều khoản khác của hợp đồng.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">4.3 Chấm dứt hợp đồng do chậm thanh toán</p>
+<p style="${ind}">- Bên B xác nhận việc chậm thanh toán quá thời hạn trên là vi phạm nghiêm trọng nghĩa vụ hợp đồng, và hai bên thỏa thuận hợp đồng tự chấm dứt trong trường hợp này.</p>
+<p style="${ind}">- Bên A thông báo chấm dứt bằng tin nhắn Zalo/SMS gửi vào số điện thoại Bên B đã đăng ký. Tin nhắn có hiệu lực kể từ khi gửi đi, kể cả khi Bên B không đọc. Bên B đổi số mà không báo thì tin nhắn gửi vào số cũ vẫn có giá trị.</p>
+<p style="${ind}${mb3}">- Bên B đồng ý không áp dụng thời hạn báo trước 30 ngày. Hợp đồng chấm dứt ngay khi Bên A gửi thông báo.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">4.4 Tài sản bỏ lại</p>
+<p style="${ind}">- Hết thời hạn phải dọn đi mà Bên B không có mặt và không liên lạc được qua số điện thoại đã đăng ký, Bên A được mở phòng với sự chứng kiến của ít nhất 02 người làm chứng (ưu tiên tổ trưởng tổ dân phố hoặc ban quản lý tòa nhà).</p>
+<p style="${ind}">- Bên A lập biên bản kiểm kê, chụp ảnh hoặc quay video, rồi chuyển tài sản của Bên B đến nơi cất giữ.</p>
+<p style="${ind}${mb3}">- Bên B chịu phí lưu giữ và phải nhận lại tài sản trong vòng 30 ngày. Quá thời hạn trên, tài sản được xử lý theo quy định của pháp luật.</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 5. NGHĨA VỤ CỦA CÁC BÊN</p>
-<p style="font-weight:700;${mb3}">5.1 Nghĩa vụ của Bên A:</p>
-<p style="${ind}"><strong>a.</strong> Bàn giao phòng đúng theo hợp đồng và đảm bảo cho Bên B sử dụng ổn định, không bị can thiệp trong suốt thời hạn thuê, với điều kiện Bên B thực hiện đúng nghĩa vụ hợp đồng và không vi phạm quy định pháp luật.</p>
-<p style="${ind}"><strong>b.</strong> Hướng dẫn Bên B thực hiện đăng ký tạm trú theo Luật Cư trú 2020.</p>
-<p style="${ind}${mb6}"><strong>c.</strong> Chịu trách nhiệm sửa chữa các hư hỏng phát sinh do sự cố kỹ thuật, kết cấu tòa nhà mà không phải do lỗi của Bên B gây ra.</p>
-<p style="font-weight:700;${mb3}">5.2 Nghĩa vụ của Bên B:</p>
-<p style="${ind}"><strong>a.</strong> Sử dụng phòng đúng mục đích đã thỏa thuận (để ở).</p>
-<p style="${ind}"><strong>b.</strong> Thuê đủ thời hạn theo Điều 1.3 và thanh toán đầy đủ, đúng hạn các khoản tiền theo hợp đồng. Trường hợp chấm dứt hợp đồng trước hạn, Bên B chịu hậu quả theo Điều 6.2.</p>
-<p style="${ind}"><strong>c.</strong> Không chuyển nhượng hợp đồng cho bên thứ ba khi chưa được Bên A đồng ý bằng văn bản.</p>
-<p style="${ind}"><strong>d.</strong> Chấp hành quy định về phòng cháy chữa cháy, an ninh trật tự; không tàng trữ ma túy, chất gây nghiện, vũ khí, vật liệu nổ; không tổ chức cờ bạc, mại dâm.</p>
-<p style="${ind}"><strong>e.</strong> Toàn bộ trách nhiệm pháp lý đối với mọi hành vi vi phạm pháp luật xảy ra trong phòng thuê (bao gồm nhưng không giới hạn: tàng trữ/sử dụng ma túy, mại dâm, cờ bạc, gây rối trật tự công cộng...) thuộc về Bên B. Bên A chỉ cho thuê phòng và không có quyền kiểm soát hoạt động cá nhân bên trong phòng khi cửa đóng. Mọi hậu quả pháp lý phát sinh từ hành vi vi phạm của Bên B, Bên B phải tự chịu trước pháp luật; Bên A không liên đới chịu trách nhiệm.</p>
-<p style="${ind}"><strong>f.</strong> Giữ gìn vệ sinh phòng và khu vực chung, không gây ảnh hưởng đến người thuê khác.</p>
-<p style="${ind}${mb3}"><strong>g.</strong> Không tự ý thay đổi, cải tạo cấu trúc phòng khi chưa được Bên A đồng ý bằng văn bản.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 5. NGHĨA VỤ CỦA CÁC BÊN</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">5.1 Nghĩa vụ của Bên A</p>
+<p style="${ind}">a. Bàn giao phòng đúng hợp đồng và bảo đảm cho Bên B sử dụng ổn định trong thời gian hợp đồng còn hiệu lực.</p>
+<p style="${ind}">b. Sửa chữa các hư hỏng do sự cố kỹ thuật, kết cấu tòa nhà không phải do lỗi của Bên B, trong thời gian hợp lý kể từ khi nhận được thông báo.</p>
+<p style="${ind}">c. Hoàn trả tiền cọc theo Điều 2.</p>
+<p style="${ind}">d. Cập nhật hóa đơn hằng tháng trên trang tra cứu trực tuyến theo Điều 4.1.</p>
+<p style="${ind}">e. Cùng Bên B ghi nhận hiện trạng phòng và chỉ số điện, nước khi bàn giao và khi trả phòng theo Điều 7.1.</p>
+<p style="${ind}">f. Thông báo trước cho Bên B khi tạm ngừng điện, nước để bảo trì, sửa chữa, trừ trường hợp khẩn cấp.</p>
+<p style="${ind}${mb3}">g. Bảo mật thông tin cá nhân của Bên B, chỉ cung cấp cho cơ quan nhà nước có thẩm quyền khi được yêu cầu.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">5.2 Nghĩa vụ của Bên B</p>
+<p style="${ind}">a. Sử dụng phòng đúng mục đích để ở. Số người ở tối đa: ${peopleCount} người.</p>
+<p style="${ind}">b. Thuê đủ thời hạn và thanh toán đầy đủ, đúng hạn theo Điều 4.</p>
+<p style="${ind}">c. Không chuyển nhượng hợp đồng, không cho thuê lại, không cho người khác vào ở khi chưa được Bên A đồng ý bằng văn bản hoặc tin nhắn Zalo/SMS.</p>
+<p style="${ind}">d. Chấp hành quy định về phòng cháy chữa cháy, an ninh trật tự; không tàng trữ, sử dụng ma túy, chất gây nghiện, vũ khí, vật liệu nổ; không tổ chức cờ bạc, mại dâm.</p>
+<p style="${ind}">e. Tự chịu trách nhiệm trước pháp luật về hành vi vi phạm của mình trong phòng thuê. Nếu Bên A bị xử phạt hoặc bị thiệt hại do hành vi của Bên B, Bên B phải bồi thường toàn bộ.</p>
+<p style="${ind}">f. Giữ vệ sinh phòng và khu vực chung, không gây ảnh hưởng đến người thuê khác.</p>
+<p style="${ind}">g. Không tự ý thay đổi, cải tạo phòng, không tự thay khóa khi chưa được Bên A đồng ý bằng văn bản hoặc tin nhắn Zalo/SMS. Làm hư hỏng thì phải sửa chữa hoặc bồi thường (trừ hao mòn tự nhiên).</p>
+<p style="${ind}${mb3}">h. Tạo điều kiện cho Bên A vào kiểm tra, sửa chữa phòng khi Bên A báo trước ít nhất 24 giờ qua Zalo/SMS, trừ trường hợp khẩn cấp như cháy nổ, rò rỉ điện, nước.</p>
 
-<p style="font-weight:700;margin-top:0;margin-bottom:1pt;page-break-before:always;">ĐIỀU 6. CHẤM DỨT HỢP ĐỒNG</p>
-<p style="font-style:italic;${mb3}">(Căn cứ Điều 156, 157 Luật Nhà ở 2023 và Điều 420, 428 Bộ Luật Dân sự 2015)</p>
-<p style="font-weight:700;${mb3}">6.1 Hợp đồng chấm dứt đương nhiên khi:</p>
-<p style="${ind}">- Hết thời hạn thuê.</p>
-<p style="${ind}${mb6}">- Hai bên thỏa thuận chấm dứt. Bên A hoàn trả tiền cọc theo Điều 2.3.</p>
-<p style="font-weight:700;${mb3}">6.2 Bên A được đơn phương chấm dứt hợp đồng khi:</p>
-<p style="${ind}">- Bên B không thanh toán tiền thuê hoặc bất kỳ khoản tiền nào theo hợp đồng sau ngày 3 dương lịch hàng tháng.</p>
-<p style="${ind}">- Bên B tự ý chấm dứt hợp đồng trước hạn mà không có căn cứ theo Điều 6.3.</p>
-<p style="${mb6}"><strong>Hậu quả:</strong> Bên B mất toàn bộ tiền cọc và phải thanh toán đầy đủ các khoản sau trước khi được phép bàn giao phòng và nhận lại tài sản cá nhân: tiền thuê đến ngày chấm dứt; tiền điện tính theo chỉ số công tơ thực tế đến ngày bàn giao (không phụ thuộc kỳ hóa đơn); tiền nước và phí dịch vụ theo tháng hiện hành; mọi chi phí phát sinh khác theo hợp đồng.</p>
-<p style="font-weight:700;${mb3}">6.3 Bên B được đơn phương chấm dứt hợp đồng (không chịu phạt) khi:</p>
-<p style="${ind}">- Phòng thuê xảy ra sự cố nghiêm trọng về kết cấu hoặc hệ thống (sụt lún, thấm dột nặng, mất điện/nước kéo dài) mà Bên A nhận được thông báo nhưng không khắc phục trong vòng 10 ngày, khiến phòng không còn đáp ứng điều kiện sinh sống tối thiểu.</p>
-<p style="${ind}">- Bên A tự ý thu hồi phòng, xâm phạm quyền sử dụng hợp pháp của Bên B trong thời hạn thuê mà không có căn cứ theo hợp đồng này. Điều khoản này không áp dụng đối với các hành động Bên A thực hiện đúng thẩm quyền tại Điều 4.2 khi Bên B đã vi phạm nghĩa vụ thanh toán.</p>
-<p style="${mb3}"><strong>Hậu quả:</strong> Bên A hoàn trả toàn bộ tiền cọc cho Bên B. Bên B vẫn có nghĩa vụ thanh toán đầy đủ tiền thuê, điện, nước, phí dịch vụ phát sinh đến ngày thực tế bàn giao phòng.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 6. CHẤM DỨT HỢP ĐỒNG</p>
+<p style="font-style:italic;${mb3}">(Căn cứ Điều 171, 172 Luật Nhà ở 2023 và Điều 422, 428 Bộ luật Dân sự 2015)</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">6.1 Chấm dứt thông thường</p>
+<p style="${mb3}">Hợp đồng chấm dứt khi:</p>
+<p style="${ind}">- hết thời hạn thuê;</p>
+<p style="${ind}">- hai bên thỏa thuận chấm dứt;</p>
+<p style="${ind}">- các trường hợp khác theo Điều 171 Luật Nhà ở 2023.</p>
+<p style="margin-top:3pt;${mb3}">Khi đó, Bên B thanh toán tiền thuê và phụ phí đến ngày bàn giao phòng, bàn giao phòng theo Điều 7; Bên A hoàn trả tiền cọc theo Điều 2.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">6.2 Chấm dứt do Bên B vi phạm</p>
+<p style="${mb3}">Hợp đồng chấm dứt khi Bên B (Bên A thông báo qua Zalo/SMS):</p>
+<p style="${ind}">- chậm thanh toán theo Điều 4.3;</p>
+<p style="${ind}">- sử dụng phòng sai mục đích, ở quá số người, cho thuê lại hoặc cho người khác vào ở khi chưa được Bên A đồng ý;</p>
+<p style="${ind}">- tàng trữ, sử dụng ma túy, vũ khí, vật liệu nổ, tổ chức cờ bạc, mại dâm hoặc vi phạm phòng cháy chữa cháy;</p>
+<p style="${ind}">- gây mất trật tự, đã bị lập biên bản đến lần thứ ba mà không khắc phục;</p>
+<p style="${ind}">- tự ý bỏ đi trước hạn (trừ các trường hợp tại mục 6.3 dưới đây).</p>
+<p style="margin-top:3pt;${mb3}">Khi đó, Bên B mất toàn bộ tiền cọc (phạt vi phạm, không áp dụng việc hoàn cọc tại Điều 2.2), vẫn phải thanh toán các khoản còn nợ, chi phí khắc phục hư hỏng, và phải dọn đi, bàn giao phòng ngay khi hợp đồng chấm dứt. Chậm bàn giao ngày nào, Bên B trả tiền thuê và phụ phí ngày đó.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">6.3 Chấm dứt do Bên A vi phạm</p>
+<p style="${mb3}">Bên B chỉ được chấm dứt hợp đồng mà không mất cọc khi:</p>
+<p style="${ind}">- phòng hư hỏng nặng không ở được (thấm dột nặng, mất điện nước kéo dài, hư kết cấu), không do Bên B gây ra, đã báo mà Bên A không sửa chữa;</p>
+<p style="${ind}">- Bên A tăng giá thuê trong thời hạn hợp đồng;</p>
+<p style="${ind}">- Bên B không được sử dụng phòng do lỗi của Bên A hoặc do người thứ ba tranh chấp quyền đối với phòng.</p>
+<p style="margin-top:3pt;${mb3}">Khi đó, Bên B thông báo cho Bên A qua Zalo/SMS, thanh toán tiền thuê và phụ phí đến ngày bàn giao phòng; Bên A hoàn trả tiền cọc theo Điều 2.</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 7. BÀN GIAO PHÒNG VÀ TIÊU CHUẨN HOÀN TRẢ</p>
-<p style="font-weight:700;${mb3}">7.1 Xác nhận hiện trạng lúc nhận phòng:</p>
-<p style="${mb3}">Tại thời điểm nhận phòng, Bên A và Bên B cùng ghi nhận hiện trạng toàn bộ phòng bằng ảnh và/hoặc video quay toàn bộ các hạng mục (tường, trần, sàn, thiết bị vệ sinh, nội thất, hệ thống điện nước...). Bộ ảnh/video này được gửi từ số điện thoại Bên A sang số điện thoại Bên B đã đăng ký trong hợp đồng qua Zalo. Việc Bên B không phản hồi hoặc xác nhận trong vòng 24 giờ kể từ khi nhận được coi là Bên B đã đồng ý với toàn bộ hiện trạng đó. Bộ ảnh/video này là tài liệu pháp lý duy nhất xác định tiêu chuẩn hoàn trả phòng, có giá trị tương đương biên bản ký tay và được hai bên đồng ý sử dụng làm chứng cứ trong mọi tranh chấp phát sinh.</p>
-<p style="font-weight:700;${mb3}">7.2 Tiêu chuẩn hoàn trả phòng:</p>
-<p style="${mb3}">Khi chấm dứt hợp đồng, Bên B có nghĩa vụ hoàn trả phòng đúng 100% hiện trạng theo bộ ảnh/video bàn giao tại Điều 7.1. Bên B xác nhận và đồng ý trước rằng các hư hỏng dưới đây không được coi là hao mòn tự nhiên và Bên B có trách nhiệm sửa chữa hoặc bồi thường chi phí khắc phục trước khi bàn giao phòng:</p>
-<p style="${ind}"><strong>a.</strong> Tường, trần: vết đinh, vết dán, vết sơn xịt, vết bút, vết bẩn do sinh hoạt không được vệ sinh, ố vàng do khói thuốc hoặc ẩm mốc không được xử lý. Nếu có → Bên B phải sơn lại toàn bộ mặt tường/trần đó về đúng màu ban đầu.</p>
-<p style="${ind}"><strong>b.</strong> Sàn: trầy xước nặng do kéo lê đồ vật, bong tróc, vỡ gạch do va đập mạnh, ố bẩn do không vệ sinh định kỳ. Nếu có → Bên B chịu chi phí sửa hoặc thay thế phần bị hư hỏng.</p>
-<p style="${ind}"><strong>c.</strong> Nhà vệ sinh, bồn cầu, lavabo, vòi sen: cặn bám, ố vàng, mốc do không vệ sinh định kỳ. Đây là trách nhiệm vệ sinh cơ bản của người thuê, không phải hao mòn tự nhiên – Bên B có nghĩa vụ chà rửa sạch và bàn giao đúng hiện trạng ban đầu.</p>
-<p style="${ind}"><strong>d.</strong> Nội thất, thiết bị (tủ lạnh, máy lạnh, tủ quần áo, bàn ghế, nệm...): hư hỏng do sử dụng sai cách, va đập, bất cẩn, mất phụ kiện hoặc không hoạt động do lỗi của Bên B → Bên B sửa hoặc thay thế thiết bị tương đương. Hư hỏng do lỗi kỹ thuật hoặc tuổi thọ thiết bị thuộc trách nhiệm Bên A.</p>
-<p style="${ind}${mb6}"><strong>e.</strong> Toàn bộ phòng: phải được vệ sinh sạch sẽ, không còn rác, không mùi hôi, không để lại đồ cá nhân.</p>
-<p style="font-weight:700;${mb3}">7.3 Hậu quả nếu không hoàn trả đúng tiêu chuẩn:</p>
-<p style="${ind}"><strong>a.</strong> Bên B phải tự sửa chữa, vệ sinh và đưa phòng về đúng tiêu chuẩn trước ngày chấm dứt hợp đồng.</p>
-<p style="${ind}"><strong>b.</strong> Nếu Bên B không thực hiện, Bên A có quyền thuê người sửa chữa, vệ sinh và khấu trừ toàn bộ chi phí từ tiền cọc. Nếu chi phí vượt tiền cọc, Bên B phải bồi thường phần chênh lệch.</p>
-<p style="${ind}${mb3}"><strong>c.</strong> Bên A có quyền khởi kiện ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh để đòi bồi thường nếu Bên B không tự nguyện thực hiện.</p>
-
-<p style="font-weight:700;margin-top:0;margin-bottom:1pt;page-break-before:always;">7.4 Bàn giao phòng:</p>
-<p style="${mb3}">Bên B phải bàn giao phòng cho Bên A trước 23:59 của ngày cuối cùng trong thời hạn thuê quy định tại Điều 1.3. Nếu không bàn giao đúng hạn, Bên A có quyền trình báo Công an phường/xã nơi tọa lạc tòa nhà để yêu cầu hỗ trợ cưỡng chế bàn giao phòng theo quy định pháp luật, toàn bộ chi phí phát sinh do Bên B chịu.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 7. BÀN GIAO PHÒNG VÀ TIÊU CHUẨN HOÀN TRẢ</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">7.1 Ghi nhận hiện trạng khi nhận phòng</p>
+<p style="${mb3}">Khi nhận phòng, hai bên cùng ghi nhận hiện trạng phòng bằng ảnh và/hoặc video toàn bộ các hạng mục (tường, trần, sàn, thiết bị vệ sinh, nội thất, điện nước…). Bên A gửi bộ ảnh/video này cho Bên B qua Zalo. Sau 24 giờ kể từ khi gửi mà Bên B không phản hồi thì coi như Bên B đã đồng ý với hiện trạng đó. Bộ ảnh/video này là căn cứ để xác định tiêu chuẩn hoàn trả phòng.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">7.2 Tiêu chuẩn hoàn trả phòng</p>
+<p style="${mb3}">Khi trả phòng, Bên B phải hoàn trả phòng đúng hiện trạng tại Điều 7.1, trừ hao mòn tự nhiên. Các trường hợp sau không phải hao mòn tự nhiên, Bên B phải sửa chữa hoặc chịu chi phí khắc phục:</p>
+<p style="${ind}">a. Tường, trần có vết đinh, vết dán, vết sơn xịt, vết bút, vết bẩn, ố vàng do khói thuốc hoặc ẩm mốc do Bên B không xử lý: Bên B chịu chi phí sơn lại mặt tường, trần bị ảnh hưởng.</p>
+<p style="${ind}">b. Sàn trầy xước nặng, bong tróc, vỡ gạch do va đập, ố bẩn do không vệ sinh: Bên B chịu chi phí sửa hoặc thay phần bị hư hỏng.</p>
+<p style="${ind}">c. Nhà vệ sinh, bồn cầu, lavabo, vòi sen có cặn bám, ố vàng, mốc do không vệ sinh: Bên B phải vệ sinh sạch trước khi trả phòng.</p>
+<p style="${ind}">d. Nội thất, thiết bị hư hỏng hoặc mất do lỗi của Bên B: Bên B sửa hoặc thay thế bằng thiết bị tương đương. Hư hỏng do lỗi kỹ thuật hoặc hết tuổi thọ thuộc trách nhiệm Bên A.</p>
+<p style="${ind}">e. Phòng phải được dọn sạch, không còn rác, không mùi hôi, không để lại đồ cá nhân.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">7.3 Không hoàn trả đúng tiêu chuẩn</p>
+<p style="${mb3}">Bên B phải tự khắc phục trước khi bàn giao phòng. Nếu Bên B không làm, Bên A thuê người khắc phục và khấu trừ chi phí vào tiền cọc. Chi phí vượt tiền cọc thì Bên B phải trả phần chênh lệch. Trường hợp mất cọc theo Điều 6.2, Bên B trả toàn bộ chi phí này.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">7.4 Thời hạn bàn giao phòng</p>
+<p style="${mb3}">Bên B phải dọn đi và bàn giao phòng trước 23:59 ngày cuối cùng của thời hạn thuê. Nếu hợp đồng chấm dứt trước hạn theo Điều 6.2 thì phải dọn đi ngay khi hợp đồng chấm dứt. Quá hạn mà:</p>
+<p style="${ind}">- Bên B vắng mặt, không liên lạc được: tài sản bỏ lại xử lý theo Điều 4.4.</p>
+<p style="${ind}">- Bên B không chịu dọn đi: Bên A có quyền khởi kiện yêu cầu Tòa án buộc Bên B trả phòng.</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 8. KHU VỰC CHUNG VÀ AN NINH TÒA NHÀ</p>
-<p style="font-weight:700;${mb3}">8.1 Quy định khu vực chung:</p>
-<p style="${ind}"><strong>a.</strong> Bên B chỉ được sử dụng phòng thuê của mình. Mọi tài sản, đồ đạc cá nhân (xe đạp, thùng đồ, túi xách...) không được để ở hành lang, cầu thang, sân hoặc bất kỳ khu vực chung nào trong tòa nhà.</p>
-<p style="${ind}"><strong>b.</strong> Nếu Bên B tự ý để đồ ở khu vực chung, Bên A có quyền yêu cầu dọn dẹp ngay. Nếu Bên B không thực hiện trong vòng 24 giờ, Bên A có quyền di chuyển tài sản đó và không chịu trách nhiệm về hư hỏng hay mất mát.</p>
-<p style="${ind}${mb6}"><strong>c.</strong> Mọi tài sản để ở khu vực chung ngoài ý muốn của Bên A, nếu bị mất, hư hỏng do bất kỳ nguyên nhân nào, Bên B hoàn toàn tự chịu trách nhiệm. Bên A không bồi thường.</p>
-<p style="font-weight:700;${mb3}">8.2 An ninh ra vào tòa nhà:</p>
-<p style="${ind}"><strong>a.</strong> Tòa nhà sử dụng khóa vân tay tại lối ra vào chính. Bên B chỉ được sử dụng vân tay đã đăng ký của mình để ra vào.</p>
-<p style="${ind}${mb6}"><strong>b.</strong> Bên B tự chịu trách nhiệm đối với mọi người do mình đưa vào tòa nhà. Mọi mất mát, hư hỏng, trộm cắp tài sản của phòng khác, mất xe hoặc bất kỳ vi phạm pháp luật nào phát sinh từ người do Bên B đưa vào, Bên B chịu toàn bộ trách nhiệm bồi thường cho bên bị thiệt hại và chịu mọi hậu quả pháp lý. Bên A không liên đới.</p>
-<p style="font-weight:700;${mb3}">8.3 Người ở trong phòng thuê:</p>
-<p style="${ind}${mb3}">Mọi người lưu trú tại phòng thuê phải được Bên B thông báo cho Bên A qua Zalo/SMS, kèm ảnh CCCD, trước khi vào ở, và phải đăng ký tạm trú theo Luật Cư trú 2020. Trường hợp có người lưu trú mà Bên B không thông báo cho Bên A, Bên B chịu hoàn toàn trách nhiệm trước cơ quan có thẩm quyền về việc người đó không đăng ký cư trú. Mọi khoản phạt, chi phí Bên A phải chịu do việc này, Bên B có nghĩa vụ hoàn trả đầy đủ cho Bên A. Tiền nước tính theo số người lưu trú thực tế.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 8. KHU VỰC CHUNG VÀ AN NINH TÒA NHÀ</p>
+<p style="font-weight:700;${mb3}page-break-after:avoid;break-after:avoid;">8.1 Khu vực chung</p>
+<p style="${ind}">a. Bên B chỉ được để xe tại khu để xe và sử dụng máy giặt tại khu giặt do Bên A bố trí. Ngoài các khu này, Bên B không được để tài sản, đồ đạc cá nhân ở hành lang, cầu thang, sân hoặc khu vực chung khác của tòa nhà.</p>
+<p style="${ind}">b. Bên B để đồ sai quy định tại điểm a thì phải dọn ngay khi Bên A nhắc qua Zalo/SMS. Quá 24 giờ kể từ khi nhắc mà không dọn, Bên B đồng ý coi như đã từ bỏ đồ đó và Bên A được dọn bỏ.</p>
+<p style="${ind}">c. Tài sản Bên B để sai quy định tại điểm a mà bị mất, hư hỏng thì Bên B tự chịu, Bên A không bồi thường.</p>
+<p style="font-weight:700;margin-top:3pt;${mb3}page-break-after:avoid;break-after:avoid;">8.2 An ninh ra vào</p>
+<p style="${ind}">a. Tòa nhà dùng khóa vân tay ở lối ra vào chính. Bên B chỉ được ra vào bằng vân tay đã đăng ký của mình.</p>
+<p style="${ind}">b. Bên B chịu trách nhiệm về người do mình đưa vào tòa nhà. Người đó gây mất mát, hư hỏng, trộm cắp hoặc vi phạm pháp luật thì Bên B phải bồi thường cho người bị thiệt hại.</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 9. MIỄN TRÁCH NHIỆM</p>
-<p style="${mb3}"><strong>9.1</strong> Bên A không chịu trách nhiệm về tai nạn, thương tích, mất mát tài sản xảy ra trong phạm vi thuê không do lỗi của Bên A gây ra.</p>
-<p style="${mb3}"><strong>9.2</strong> Bên A không chịu bất kỳ trách nhiệm pháp lý nào liên quan đến hành vi vi phạm pháp luật của Bên B và những người do Bên B đưa vào tòa nhà.</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 9. MIỄN TRÁCH NHIỆM</p>
+<p style="${mb3}"><strong>9.1</strong> Bên A không chịu trách nhiệm về tai nạn, thương tích, mất mát tài sản xảy ra trong phạm vi thuê không do lỗi của Bên A.</p>
+<p style="${mb3}"><strong>9.2</strong> Bên B tự chịu trách nhiệm về hành vi vi phạm pháp luật của mình và của những người do Bên B đưa vào tòa nhà.</p>
 ${sp}
 
-<p style="font-weight:700;${hd}">ĐIỀU 10. LUẬT ÁP DỤNG VÀ GIẢI QUYẾT TRANH CHẤP</p>
-<p style="font-style:italic;${mb3}">(Căn cứ Bộ Luật Tố tụng Dân sự 2015)</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 10. LUẬT ÁP DỤNG VÀ GIẢI QUYẾT TRANH CHẤP</p>
+<p style="font-style:italic;${mb3}">(Căn cứ Bộ luật Tố tụng Dân sự 2015)</p>
 <p style="${mb3}"><strong>10.1</strong> Hợp đồng được điều chỉnh bởi pháp luật Việt Nam.</p>
 <p style="${mb3}"><strong>10.2</strong> Tranh chấp được ưu tiên giải quyết bằng thương lượng, hòa giải.</p>
-<p style="${mb3}"><strong>10.3</strong> Nếu không giải quyết được trong 30 ngày kể từ khi phát sinh tranh chấp, vụ việc sẽ được đưa ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh theo quy định của Bộ Luật Tố tụng Dân sự 2015.</p>
+<p style="${mb3}"><strong>10.3</strong> Nếu thương lượng, hòa giải không thành, vụ việc sẽ được đưa ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh theo quy định của Bộ luật Tố tụng Dân sự 2015.</p>
 <p style="${mb3}"><strong>10.4</strong> Hợp đồng vẫn có hiệu lực trong thời gian tố tụng, trừ phần nội dung đang bị tranh chấp.</p>
 ${sp}
 
-<p style="font-weight:700;margin-top:0;margin-bottom:1pt;page-break-before:always;">ĐIỀU 11. ĐIỀU KHOẢN CHUNG</p>
+<p style="font-weight:700;${hd}page-break-after:avoid;break-after:avoid;">ĐIỀU 11. ĐIỀU KHOẢN CHUNG</p>
 <p style="${mb3}"><strong>11.1</strong> Hai bên xác nhận đã tự nguyện ký kết, không bị ép buộc, đã đọc và hiểu rõ toàn bộ nội dung hợp đồng, cam kết thực hiện đầy đủ các điều khoản đã thỏa thuận.</p>
-<p style="${mb3}"><strong>11.2</strong> Mọi thông tin, tài liệu trao đổi trong quá trình thực hiện hợp đồng được bảo mật, không tiết lộ cho bên thứ ba khi chưa có sự đồng ý của bên còn lại.</p>
+<p style="${mb3}"><strong>11.2</strong> Mọi thông tin, tài liệu trao đổi trong quá trình thực hiện hợp đồng được bảo mật, không tiết lộ cho bên thứ ba khi chưa có sự đồng ý của bên còn lại, trừ trường hợp cung cấp cho cơ quan nhà nước có thẩm quyền hoặc phục vụ giải quyết tranh chấp.</p>
 <p style="${mb3}"><strong>11.3</strong> Nếu một điều khoản bị tuyên vô hiệu, các điều khoản còn lại vẫn có giá trị pháp lý đầy đủ.</p>
-<p style="${mb3}"><strong>11.4</strong> Hợp đồng được lập thành 02 (hai) bản gốc có giá trị pháp lý như nhau, mỗi bên giữ 01 (một) bản.</p>
+<p style="${mb3}"><strong>11.4</strong> Hợp đồng được ký bằng chữ ký điện tử, có giá trị pháp lý như bản gốc, mỗi bên lưu giữ 01 (một) bản.</p>
 ${sp}
 
 <p style="text-align:center;margin-top:2pt;margin-bottom:2pt;">TP. Hồ Chí Minh, ngày ${signDay} tháng ${signMonth} năm ${signYear}</p>
@@ -6551,6 +6635,7 @@ ${sp}
             const fmtMoney = (n) => n ? new Intl.NumberFormat('vi-VN').format(n) : '............................';
             const rentPrice = fmtMoney(contract.rentPrice || contract.roomPrice);
             const deposit = fmtMoney(contract.deposit);
+            const peopleCount = getContractPeopleCount(contract, services);
 
             let servicesRows = '';
             if (contract.serviceDetails && contract.serviceDetails.length > 0) {
@@ -6563,20 +6648,22 @@ ${sp}
                     const unit = (svc.unit || '').toLowerCase();
 
                     if (nameLower.includes('điện') || unit === 'kwh') {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/kWh (theo chỉ số công tơ).\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/kWh (theo chỉ số công tơ).\n`;
                     } else if (unit === 'm3' || unit === 'm³') {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/m³ (theo chỉ số đồng hồ).\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/m³ (theo chỉ số đồng hồ).\n`;
                     } else if (nameLower.includes('xe') || nameLower.includes('parking')) {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/xe/tháng.\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/xe/tháng.\n`;
                     } else if (unit === 'person' || (nameLower.includes('nước') && unit !== 'm3' && unit !== 'm³')) {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/người.\n`;
+                        servicesRows += `- ${svcName}: ${priceStr} đồng/người/tháng.\n`;
                     } else {
-                        servicesRows += `- ${svcName}: ${priceStr} VNĐ/phòng.\n`;
+                        servicesRows += /dịch vụ chung/i.test(svcName)
+                            ? `- Phí quản lý, tiện ích tòa nhà: ${priceStr} đồng/phòng/tháng.\n`
+                            : `- ${svcName}: ${priceStr} đồng/phòng/tháng.\n`;
                     }
                 });
             }
             if (!servicesRows) {
-                servicesRows = '- Dịch vụ chung (rác, Internet): 100.000 VNĐ/phòng.\n';
+                servicesRows = '- Phí quản lý, tiện ích tòa nhà: 100.000 đồng/phòng/tháng.\n';
             }
 
             const address = building?.address || '337/38A Lê Văn Sỹ, Phường Tân Sơn Hòa, TP. Hồ Chí Minh';
@@ -6590,8 +6677,8 @@ ${sp}
     <p style="font-weight:700;font-size:15px;">HỢP ĐỒNG THUÊ PHÒNG</p>
   </div>
 
-  <p style="margin-bottom:4px;font-style:italic;">- Căn cứ Bộ Luật Dân sự 2015 (số 91/2015/QH13); Luật Nhà ở 2023 (số 27/2023/QH15); Luật Cư trú 2020; Bộ Luật Tố tụng Dân sự 2015 và các văn bản pháp luật liên quan;</p>
-  <p style="margin-bottom:4px;font-style:italic;">- Căn cứ vào nhu cầu và thỏa thuận của hai bên;</p>
+  <p style="margin-bottom:4px;font-style:italic;">- Căn cứ Bộ luật Dân sự 2015 (số 91/2015/QH13); Luật Nhà ở 2023 (số 27/2023/QH15); Luật Cư trú 2020 (số 68/2020/QH14) và các văn bản pháp luật liên quan;</p>
+  <p style="margin-bottom:4px;font-style:italic;">- Căn cứ vào nhu cầu và thỏa thuận của hai bên.</p>
   <div style="height:22px;"></div>
   <p style="margin-bottom:4px;font-style:italic;">Hôm nay, ngày ${signDay} tháng ${signMonth} năm ${signYear}, tại TP. Hồ Chí Minh, hai bên cùng ký kết hợp đồng thuê phòng với các điều khoản sau:</p>
   <div style="height:22px;"></div>
@@ -6601,7 +6688,8 @@ ${sp}
   <p><strong>Sinh năm:</strong> 1991</p>
   <p><strong>CCCD:</strong> 072091000145</p>
   <p><strong>Địa chỉ thường trú:</strong> Tổ 1, Ấp 4, Xã Châu Thành, Tỉnh Tây Ninh</p>
-  <p style="margin-bottom:4px;"><strong>Địa chỉ cho thuê:</strong> ${address}</p>
+  <p><strong>Địa chỉ cho thuê:</strong> ${address}</p>
+  <p style="margin-bottom:4px;"><strong>Tư cách cho thuê:</strong> Bên được ủy quyền cho thuê hợp pháp</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">II. BÊN THUÊ (Bên B):</p>
@@ -6612,118 +6700,137 @@ ${sp}
   <p style="margin-bottom:4px;"><strong>Số điện thoại:</strong> ${tenantPhone}</p>
   <div style="height:22px;"></div>
 
-  <p style="margin-bottom:4px;">Hai bên thống nhất gọi chung là "Các Bên" và cùng đồng ý thực hiện hợp đồng như sau:</p>
-  <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 1. ĐỐI TƯỢNG HỢP ĐỒNG</p>
   <p style="font-weight:700;margin-bottom:2px;">1.1 Tài sản cho thuê:</p>
   <p>01 phòng tại tòa nhà số ${address}</p>
-  <p>- Mã phòng: ${roomCode} &nbsp;&nbsp; Tầng: ${floor}</p>
+  <p>- Mã phòng: ${roomCode} – ${floor}</p>
   <p><strong>1.2 Mục đích thuê:</strong> Để ở.</p>
-  <p style="margin-bottom:4px;"><strong>1.3 Thời hạn thuê:</strong> ${durationMonths} tháng, từ ngày ${startDateStr} đến hết ngày ${endDateStr}</p>
+  <p style="margin-bottom:4px;"><strong>1.3 Thời hạn thuê:</strong> Từ ngày ${startDateStr} đến hết ngày ${endDateStr}</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 2. TIỀN ĐẶT CỌC</p>
-  <p style="font-style:italic;margin-bottom:4px;">(Căn cứ Điều 328 Bộ Luật Dân sự 2015)</p>
-  <p><strong>2.1</strong> Bên B đặt cọc cho Bên A số tiền: <strong>${deposit} (VNĐ)</strong> làm bảo đảm thực hiện hợp đồng. Tiền cọc không sinh lãi và được Bên A giữ đến khi hợp đồng chấm dứt.</p>
-  <p><strong>2.2</strong> Tiền cọc không được Bên B sử dụng để khấu trừ hay bù trừ bất kỳ khoản nghĩa vụ nào trong thời gian thuê, bao gồm tiền thuê, tiền điện, tiền nước, phí dịch vụ, chi phí sửa chữa, bồi thường thiệt hại hoặc bất kỳ khoản nào khác phát sinh theo hợp đồng này. Bên B phải thanh toán toàn bộ các nghĩa vụ trên một cách độc lập và đầy đủ trước khi tiền cọc được hoàn trả.</p>
-  <p style="margin-bottom:4px;"><strong>2.3</strong> Tiền cọc được hoàn trả trong vòng 3 ngày sau khi chấm dứt hợp đồng, với điều kiện: Bên B bàn giao phòng đúng hiện trạng và tiêu chuẩn hoàn trả theo Điều 7 của hợp đồng này; Bên B đã thanh toán đầy đủ tiền thuê, điện, nước và các chi phí phát sinh.</p>
+  <p style="font-style:italic;margin-bottom:4px;">(Căn cứ Điều 328 Bộ luật Dân sự 2015)</p>
+  <p><strong>2.1</strong> Bên B đặt cọc cho Bên A số tiền: ${vnMoneyWithWords(contract.deposit)} làm bảo đảm thực hiện hợp đồng. Tiền cọc không sinh lãi và được Bên A giữ đến khi hợp đồng chấm dứt.</p>
+  <p><strong>2.2</strong> Bên B không được dùng tiền cọc để trả tiền thuê, điện, nước, phí quản lý hằng tháng. Khi chấm dứt hợp đồng, Bên A được khấu trừ từ tiền cọc các khoản Bên B còn nợ và chi phí khắc phục hư hỏng (nếu có); phần còn lại hoàn trả cho Bên B.</p>
+  <p style="margin-bottom:4px;"><strong>2.3</strong> Tiền cọc được hoàn trả trong 03 (ba) ngày làm việc kể từ ngày hợp đồng chấm dứt, với điều kiện Bên B đã bàn giao phòng cho Bên A.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 3. GIÁ THUÊ VÀ PHỤ PHÍ</p>
-  <p><strong>3.1 Giá thuê:</strong> <strong>${rentPrice} (VNĐ)/tháng.</strong></p>
-  <p style="font-weight:700;margin-bottom:2px;">3.2 Phụ phí hàng tháng:</p>
+  <p><strong>3.1 Giá thuê:</strong> ${vnMoneyWithWords(contract.rentPrice || contract.roomPrice, '/tháng')}, không điều chỉnh trong thời hạn thuê.</p>
+  <p style="font-weight:700;margin-bottom:2px;">3.2 Phụ phí hằng tháng:</p>
   <p style="white-space:pre-line;margin-bottom:4px;">${servicesRows}</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 4. PHƯƠNG THỨC THANH TOÁN VÀ HẬU QUẢ VI PHẠM</p>
-  <p><strong>4.1</strong> Bên B thanh toán tiền thuê từ ngày 1 đến ngày 3 dương lịch hàng tháng bằng tiền mặt hoặc chuyển khoản vào tài khoản do Bên A chỉ định. Hóa đơn và thông tin thanh toán được cung cấp qua hệ thống tra cứu trực tuyến của Bên A, Bên B có thể tra cứu bất kỳ lúc nào bằng số điện thoại đã đăng ký trong hợp đồng. Bên B có trách nhiệm chủ động tra cứu và thanh toán đúng hạn; việc không tra cứu hóa đơn không được coi là lý do miễn trừ nghĩa vụ thanh toán.</p>
-  <p style="margin-bottom:4px;"><strong>4.2</strong> Bên B xác nhận và đồng ý rằng nếu vi phạm thời hạn thanh toán quá ngày 03 dương lịch, hợp đồng này tự động chấm dứt vào 00:01 ngày 04 dương lịch cùng tháng mà không cần thêm bất kỳ thông báo hay thủ tục nào. Trường hợp Bên B có thỏa thuận gia hạn thanh toán với Bên A, thỏa thuận đó chỉ có hiệu lực khi được Bên A xác nhận bằng văn bản hoặc tin nhắn Zalo/SMS; thời hạn gia hạn không vượt quá ngày Bên A chấp thuận và không làm thay đổi các điều khoản còn lại của hợp đồng. Thông báo qua Zalo hoặc SMS đến số điện thoại Bên B đã đăng ký có hiệu lực ngay khi gửi, không phụ thuộc vào việc Bên B có đọc hay không. Sau thời điểm chấm dứt, Bên B không còn tư cách pháp lý để tiếp tục cư trú, và việc tiếp tục lưu trú cấu thành hành vi chiếm hữu bất hợp pháp tài sản của Bên A. Bên A có quyền thực hiện toàn bộ các biện pháp sau:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Đơn phương chấm dứt hợp đồng ngay lập tức. Bên B mất toàn bộ tiền cọc và không được hoàn trả dưới bất kỳ hình thức nào. Ngoài ra, Bên B vẫn có nghĩa vụ thanh toán đầy đủ toàn bộ các khoản phát sinh đến ngày thực tế bàn giao phòng, bao gồm: tiền thuê tháng vi phạm; tiền điện tính theo chỉ số công tơ thực tế; tiền nước và phí dịch vụ theo tháng hiện hành; mọi chi phí thiệt hại khác do Bên B gây ra (nếu có).</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>b.</strong> Tạm dừng toàn bộ dịch vụ tiện ích do Bên A cung cấp bao gồm điện, nước, internet và vô hiệu hóa toàn bộ phương thức truy cập (khóa vân tay, khóa từ, mã số).</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>c.</strong> Yêu cầu Bên B tự dọn toàn bộ tài sản cá nhân và bàn giao phòng trong vòng 24 giờ kể từ thời điểm hợp đồng chấm dứt.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>d.</strong> Trình báo Công an phường/xã nơi tọa lạc tòa nhà về hành vi chiếm hữu bất hợp pháp của Bên B và yêu cầu cơ quan công an hỗ trợ cưỡng chế bàn giao phòng theo quy định pháp luật. Bên B cam kết hợp tác đầy đủ với cơ quan công an trong quá trình giải quyết.</p>
-  <p style="margin-left:16px;margin-bottom:4px;"><strong>e.</strong> Khởi kiện ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh để yêu cầu cưỡng chế bàn giao phòng và thu hồi toàn bộ các khoản tiền nêu tại điểm a. Toàn bộ án phí và chi phí tố tụng do Bên B chịu.</p>
+  <p style="font-weight:700;margin-bottom:2px;">4.1 Thời hạn và phương thức thanh toán</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên B thanh toán tiền thuê từ ngày 01 đến hết ngày 03 dương lịch hằng tháng, bằng tiền mặt hoặc chuyển khoản vào tài khoản do Bên A chỉ định.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Ngày 01 dương lịch hằng tháng, Bên A cập nhật hóa đơn tiền nhà trên trang tra cứu trực tuyến (link tra cứu đã được gửi qua Zalo/SMS khi ký hợp đồng, Bên A đã hướng dẫn Bên B cách dùng). Bên B tra cứu bằng số điện thoại đã đăng ký tại hợp đồng này.</p>
+  <p style="margin-left:16px;margin-bottom:4px;">- Bên B phải chủ động tra cứu và thanh toán đúng hạn. Việc không tra cứu hóa đơn không phải là lý do để chậm thanh toán.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">4.2 Gia hạn thanh toán</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Nếu không thể thanh toán đúng hạn, Bên B phải liên hệ Bên A chậm nhất hết ngày 03.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Việc gia hạn chỉ có hiệu lực khi Bên A đồng ý bằng văn bản hoặc tin nhắn Zalo/SMS, ghi rõ ngày hết hạn mới.</p>
+  <p style="margin-left:16px;margin-bottom:4px;">- Việc gia hạn không làm thay đổi các điều khoản khác của hợp đồng.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">4.3 Chấm dứt hợp đồng do chậm thanh toán</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên B xác nhận việc chậm thanh toán quá thời hạn trên là vi phạm nghiêm trọng nghĩa vụ hợp đồng, và hai bên thỏa thuận hợp đồng tự chấm dứt trong trường hợp này.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên A thông báo chấm dứt bằng tin nhắn Zalo/SMS gửi vào số điện thoại Bên B đã đăng ký. Tin nhắn có hiệu lực kể từ khi gửi đi, kể cả khi Bên B không đọc. Bên B đổi số mà không báo thì tin nhắn gửi vào số cũ vẫn có giá trị.</p>
+  <p style="margin-left:16px;margin-bottom:4px;">- Bên B đồng ý không áp dụng thời hạn báo trước 30 ngày. Hợp đồng chấm dứt ngay khi Bên A gửi thông báo.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">4.4 Tài sản bỏ lại</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Hết thời hạn phải dọn đi mà Bên B không có mặt và không liên lạc được qua số điện thoại đã đăng ký, Bên A được mở phòng với sự chứng kiến của ít nhất 02 người làm chứng (ưu tiên tổ trưởng tổ dân phố hoặc ban quản lý tòa nhà).</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên A lập biên bản kiểm kê, chụp ảnh hoặc quay video, rồi chuyển tài sản của Bên B đến nơi cất giữ.</p>
+  <p style="margin-left:16px;margin-bottom:4px;">- Bên B chịu phí lưu giữ và phải nhận lại tài sản trong vòng 30 ngày. Quá thời hạn trên, tài sản được xử lý theo quy định của pháp luật.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 5. NGHĨA VỤ CỦA CÁC BÊN</p>
-  <p style="font-weight:700;margin-bottom:2px;">5.1 Nghĩa vụ của Bên A:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Bàn giao phòng đúng theo hợp đồng và đảm bảo cho Bên B sử dụng ổn định, không bị can thiệp trong suốt thời hạn thuê, với điều kiện Bên B thực hiện đúng nghĩa vụ hợp đồng và không vi phạm quy định pháp luật.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>b.</strong> Hướng dẫn Bên B thực hiện đăng ký tạm trú theo Luật Cư trú 2020.</p>
-  <p style="margin-left:16px;margin-bottom:8px;"><strong>c.</strong> Chịu trách nhiệm sửa chữa các hư hỏng phát sinh do sự cố kỹ thuật, kết cấu tòa nhà mà không phải do lỗi của Bên B gây ra.</p>
-  <p style="font-weight:700;margin-bottom:2px;">5.2 Nghĩa vụ của Bên B:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Sử dụng phòng đúng mục đích đã thỏa thuận (để ở).</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>b.</strong> Thuê đủ thời hạn theo Điều 1.3 và thanh toán đầy đủ, đúng hạn các khoản tiền theo hợp đồng. Trường hợp chấm dứt hợp đồng trước hạn, Bên B chịu hậu quả theo Điều 6.2.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>c.</strong> Không chuyển nhượng hợp đồng cho bên thứ ba khi chưa được Bên A đồng ý bằng văn bản.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>d.</strong> Chấp hành quy định về phòng cháy chữa cháy, an ninh trật tự; không tàng trữ ma túy, chất gây nghiện, vũ khí, vật liệu nổ; không tổ chức cờ bạc, mại dâm.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>e.</strong> Toàn bộ trách nhiệm pháp lý đối với mọi hành vi vi phạm pháp luật xảy ra trong phòng thuê (bao gồm nhưng không giới hạn: tàng trữ/sử dụng ma túy, mại dâm, cờ bạc, gây rối trật tự công cộng...) thuộc về Bên B. Bên A chỉ cho thuê phòng và không có quyền kiểm soát hoạt động cá nhân bên trong phòng khi cửa đóng. Mọi hậu quả pháp lý phát sinh từ hành vi vi phạm của Bên B, Bên B phải tự chịu trước pháp luật; Bên A không liên đới chịu trách nhiệm.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>f.</strong> Giữ gìn vệ sinh phòng và khu vực chung, không gây ảnh hưởng đến người thuê khác.</p>
-  <p style="margin-left:16px;margin-bottom:4px;"><strong>g.</strong> Không tự ý thay đổi, cải tạo cấu trúc phòng khi chưa được Bên A đồng ý bằng văn bản.</p>
+  <p style="font-weight:700;margin-bottom:2px;">5.1 Nghĩa vụ của Bên A</p>
+  <p style="margin-left:16px;margin-bottom:2px;">a. Bàn giao phòng đúng hợp đồng và bảo đảm cho Bên B sử dụng ổn định trong thời gian hợp đồng còn hiệu lực.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">b. Sửa chữa các hư hỏng do sự cố kỹ thuật, kết cấu tòa nhà không phải do lỗi của Bên B, trong thời gian hợp lý kể từ khi nhận được thông báo.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">c. Hoàn trả tiền cọc theo Điều 2.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">d. Cập nhật hóa đơn hằng tháng trên trang tra cứu trực tuyến theo Điều 4.1.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">e. Cùng Bên B ghi nhận hiện trạng phòng và chỉ số điện, nước khi bàn giao và khi trả phòng theo Điều 7.1.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">f. Thông báo trước cho Bên B khi tạm ngừng điện, nước để bảo trì, sửa chữa, trừ trường hợp khẩn cấp.</p>
+  <p style="margin-left:16px;margin-bottom:4px;">g. Bảo mật thông tin cá nhân của Bên B, chỉ cung cấp cho cơ quan nhà nước có thẩm quyền khi được yêu cầu.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">5.2 Nghĩa vụ của Bên B</p>
+  <p style="margin-left:16px;margin-bottom:2px;">a. Sử dụng phòng đúng mục đích để ở. Số người ở tối đa: ${peopleCount} người.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">b. Thuê đủ thời hạn và thanh toán đầy đủ, đúng hạn theo Điều 4.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">c. Không chuyển nhượng hợp đồng, không cho thuê lại, không cho người khác vào ở khi chưa được Bên A đồng ý bằng văn bản hoặc tin nhắn Zalo/SMS.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">d. Chấp hành quy định về phòng cháy chữa cháy, an ninh trật tự; không tàng trữ, sử dụng ma túy, chất gây nghiện, vũ khí, vật liệu nổ; không tổ chức cờ bạc, mại dâm.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">e. Tự chịu trách nhiệm trước pháp luật về hành vi vi phạm của mình trong phòng thuê. Nếu Bên A bị xử phạt hoặc bị thiệt hại do hành vi của Bên B, Bên B phải bồi thường toàn bộ.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">f. Giữ vệ sinh phòng và khu vực chung, không gây ảnh hưởng đến người thuê khác.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">g. Không tự ý thay đổi, cải tạo phòng, không tự thay khóa khi chưa được Bên A đồng ý bằng văn bản hoặc tin nhắn Zalo/SMS. Làm hư hỏng thì phải sửa chữa hoặc bồi thường (trừ hao mòn tự nhiên).</p>
+  <p style="margin-left:16px;margin-bottom:4px;">h. Tạo điều kiện cho Bên A vào kiểm tra, sửa chữa phòng khi Bên A báo trước ít nhất 24 giờ qua Zalo/SMS, trừ trường hợp khẩn cấp như cháy nổ, rò rỉ điện, nước.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 6. CHẤM DỨT HỢP ĐỒNG</p>
-  <p style="font-style:italic;margin-bottom:4px;">(Căn cứ Điều 156, 157 Luật Nhà ở 2023 và Điều 420, 428 Bộ Luật Dân sự 2015)</p>
-  <p style="font-weight:700;margin-bottom:2px;">6.1 Hợp đồng chấm dứt đương nhiên khi:</p>
-  <p style="margin-left:16px;margin-bottom:2px;">- Hết thời hạn thuê.</p>
-  <p style="margin-left:16px;margin-bottom:8px;">- Hai bên thỏa thuận chấm dứt. Bên A hoàn trả tiền cọc theo Điều 2.3.</p>
-  <p style="font-weight:700;margin-bottom:2px;">6.2 Bên A được đơn phương chấm dứt hợp đồng khi:</p>
-  <p style="margin-left:16px;margin-bottom:2px;">- Bên B không thanh toán tiền thuê hoặc bất kỳ khoản tiền nào theo hợp đồng sau ngày 3 dương lịch hàng tháng.</p>
-  <p style="margin-left:16px;margin-bottom:2px;">- Bên B tự ý chấm dứt hợp đồng trước hạn mà không có căn cứ theo Điều 6.3.</p>
-  <p style="margin-bottom:8px;"><strong>Hậu quả:</strong> Bên B mất toàn bộ tiền cọc và phải thanh toán đầy đủ các khoản sau trước khi được phép bàn giao phòng và nhận lại tài sản cá nhân: tiền thuê đến ngày chấm dứt; tiền điện tính theo chỉ số công tơ thực tế đến ngày bàn giao (không phụ thuộc kỳ hóa đơn); tiền nước và phí dịch vụ theo tháng hiện hành; mọi chi phí phát sinh khác theo hợp đồng.</p>
-  <p style="font-weight:700;margin-bottom:2px;">6.3 Bên B được đơn phương chấm dứt hợp đồng (không chịu phạt) khi:</p>
-  <p style="margin-left:16px;margin-bottom:2px;">- Phòng thuê xảy ra sự cố nghiêm trọng về kết cấu hoặc hệ thống (sụt lún, thấm dột nặng, mất điện/nước kéo dài) mà Bên A nhận được thông báo nhưng không khắc phục trong vòng 10 ngày, khiến phòng không còn đáp ứng điều kiện sinh sống tối thiểu.</p>
-  <p style="margin-left:16px;margin-bottom:2px;">- Bên A tự ý thu hồi phòng, xâm phạm quyền sử dụng hợp pháp của Bên B trong thời hạn thuê mà không có căn cứ theo hợp đồng này. Điều khoản này không áp dụng đối với các hành động Bên A thực hiện đúng thẩm quyền tại Điều 4.2 khi Bên B đã vi phạm nghĩa vụ thanh toán.</p>
-  <p style="margin-bottom:4px;"><strong>Hậu quả:</strong> Bên A hoàn trả toàn bộ tiền cọc cho Bên B. Bên B vẫn có nghĩa vụ thanh toán đầy đủ tiền thuê, điện, nước, phí dịch vụ phát sinh đến ngày thực tế bàn giao phòng.</p>
+  <p style="font-style:italic;margin-bottom:4px;">(Căn cứ Điều 171, 172 Luật Nhà ở 2023 và Điều 422, 428 Bộ luật Dân sự 2015)</p>
+  <p style="font-weight:700;margin-bottom:2px;">6.1 Chấm dứt thông thường</p>
+  <p style="margin-bottom:2px;">Hợp đồng chấm dứt khi:</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- hết thời hạn thuê;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- hai bên thỏa thuận chấm dứt;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- các trường hợp khác theo Điều 171 Luật Nhà ở 2023.</p>
+  <p style="margin-top:4px;margin-bottom:2px;">Khi đó, Bên B thanh toán tiền thuê và phụ phí đến ngày bàn giao phòng, bàn giao phòng theo Điều 7; Bên A hoàn trả tiền cọc theo Điều 2.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">6.2 Chấm dứt do Bên B vi phạm</p>
+  <p style="margin-bottom:2px;">Hợp đồng chấm dứt khi Bên B (Bên A thông báo qua Zalo/SMS):</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- chậm thanh toán theo Điều 4.3;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- sử dụng phòng sai mục đích, ở quá số người, cho thuê lại hoặc cho người khác vào ở khi chưa được Bên A đồng ý;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- tàng trữ, sử dụng ma túy, vũ khí, vật liệu nổ, tổ chức cờ bạc, mại dâm hoặc vi phạm phòng cháy chữa cháy;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- gây mất trật tự, đã bị lập biên bản đến lần thứ ba mà không khắc phục;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- tự ý bỏ đi trước hạn (trừ các trường hợp tại mục 6.3 dưới đây).</p>
+  <p style="margin-top:4px;margin-bottom:2px;">Khi đó, Bên B mất toàn bộ tiền cọc (phạt vi phạm, không áp dụng việc hoàn cọc tại Điều 2.2), vẫn phải thanh toán các khoản còn nợ, chi phí khắc phục hư hỏng, và phải dọn đi, bàn giao phòng ngay khi hợp đồng chấm dứt. Chậm bàn giao ngày nào, Bên B trả tiền thuê và phụ phí ngày đó.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">6.3 Chấm dứt do Bên A vi phạm</p>
+  <p style="margin-bottom:2px;">Bên B chỉ được chấm dứt hợp đồng mà không mất cọc khi:</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- phòng hư hỏng nặng không ở được (thấm dột nặng, mất điện nước kéo dài, hư kết cấu), không do Bên B gây ra, đã báo mà Bên A không sửa chữa;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên A tăng giá thuê trong thời hạn hợp đồng;</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên B không được sử dụng phòng do lỗi của Bên A hoặc do người thứ ba tranh chấp quyền đối với phòng.</p>
+  <p style="margin-top:4px;margin-bottom:2px;">Khi đó, Bên B thông báo cho Bên A qua Zalo/SMS, thanh toán tiền thuê và phụ phí đến ngày bàn giao phòng; Bên A hoàn trả tiền cọc theo Điều 2.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 7. BÀN GIAO PHÒNG VÀ TIÊU CHUẨN HOÀN TRẢ</p>
-  <p style="font-weight:700;margin-bottom:2px;">7.1 Xác nhận hiện trạng lúc nhận phòng:</p>
-  <p style="margin-bottom:4px;">Tại thời điểm nhận phòng, Bên A và Bên B cùng ghi nhận hiện trạng toàn bộ phòng bằng ảnh và/hoặc video quay toàn bộ các hạng mục (tường, trần, sàn, thiết bị vệ sinh, nội thất, hệ thống điện nước...). Bộ ảnh/video này được gửi từ số điện thoại Bên A sang số điện thoại Bên B đã đăng ký trong hợp đồng qua Zalo. Việc Bên B không phản hồi hoặc xác nhận trong vòng 24 giờ kể từ khi nhận được coi là Bên B đã đồng ý với toàn bộ hiện trạng đó. Bộ ảnh/video này là tài liệu pháp lý duy nhất xác định tiêu chuẩn hoàn trả phòng, có giá trị tương đương biên bản ký tay và được hai bên đồng ý sử dụng làm chứng cứ trong mọi tranh chấp phát sinh.</p>
-  <p style="font-weight:700;margin-bottom:2px;">7.2 Tiêu chuẩn hoàn trả phòng:</p>
-  <p style="margin-bottom:4px;">Khi chấm dứt hợp đồng, Bên B có nghĩa vụ hoàn trả phòng đúng 100% hiện trạng theo bộ ảnh/video bàn giao tại Điều 7.1. Bên B xác nhận và đồng ý trước rằng các hư hỏng dưới đây không được coi là hao mòn tự nhiên và Bên B có trách nhiệm sửa chữa hoặc bồi thường chi phí khắc phục trước khi bàn giao phòng:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Tường, trần: vết đinh, vết dán, vết sơn xịt, vết bút, vết bẩn do sinh hoạt không được vệ sinh, ố vàng do khói thuốc hoặc ẩm mốc không được xử lý. Nếu có → Bên B phải sơn lại toàn bộ mặt tường/trần đó về đúng màu ban đầu.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>b.</strong> Sàn: trầy xước nặng do kéo lê đồ vật, bong tróc, vỡ gạch do va đập mạnh, ố bẩn do không vệ sinh định kỳ. Nếu có → Bên B chịu chi phí sửa hoặc thay thế phần bị hư hỏng.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>c.</strong> Nhà vệ sinh, bồn cầu, lavabo, vòi sen: cặn bám, ố vàng, mốc do không vệ sinh định kỳ. Đây là trách nhiệm vệ sinh cơ bản của người thuê, không phải hao mòn tự nhiên – Bên B có nghĩa vụ chà rửa sạch và bàn giao đúng hiện trạng ban đầu.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>d.</strong> Nội thất, thiết bị (tủ lạnh, máy lạnh, tủ quần áo, bàn ghế, nệm...): hư hỏng do sử dụng sai cách, va đập, bất cẩn, mất phụ kiện hoặc không hoạt động do lỗi của Bên B → Bên B sửa hoặc thay thế thiết bị tương đương. Hư hỏng do lỗi kỹ thuật hoặc tuổi thọ thiết bị thuộc trách nhiệm Bên A.</p>
-  <p style="margin-left:16px;margin-bottom:8px;"><strong>e.</strong> Toàn bộ phòng: phải được vệ sinh sạch sẽ, không còn rác, không mùi hôi, không để lại đồ cá nhân.</p>
-  <p style="font-weight:700;margin-bottom:2px;">7.3 Hậu quả nếu không hoàn trả đúng tiêu chuẩn:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Bên B phải tự sửa chữa, vệ sinh và đưa phòng về đúng tiêu chuẩn trước ngày chấm dứt hợp đồng.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>b.</strong> Nếu Bên B không thực hiện, Bên A có quyền thuê người sửa chữa, vệ sinh và khấu trừ toàn bộ chi phí từ tiền cọc. Nếu chi phí vượt tiền cọc, Bên B phải bồi thường phần chênh lệch.</p>
-  <p style="margin-left:16px;margin-bottom:4px;"><strong>c.</strong> Bên A có quyền khởi kiện ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh để đòi bồi thường nếu Bên B không tự nguyện thực hiện.</p>
-  <p style="font-weight:700;margin-bottom:2px;">7.4 Bàn giao phòng:</p>
-  <p style="margin-bottom:4px;">Bên B phải bàn giao phòng cho Bên A trước 23:59 của ngày cuối cùng trong thời hạn thuê quy định tại Điều 1.3. Nếu không bàn giao đúng hạn, Bên A có quyền trình báo Công an phường/xã nơi tọa lạc tòa nhà để yêu cầu hỗ trợ cưỡng chế bàn giao phòng theo quy định pháp luật, toàn bộ chi phí phát sinh do Bên B chịu.</p>
+  <p style="font-weight:700;margin-bottom:2px;">7.1 Ghi nhận hiện trạng khi nhận phòng</p>
+  <p style="margin-bottom:2px;">Khi nhận phòng, hai bên cùng ghi nhận hiện trạng phòng bằng ảnh và/hoặc video toàn bộ các hạng mục (tường, trần, sàn, thiết bị vệ sinh, nội thất, điện nước…). Bên A gửi bộ ảnh/video này cho Bên B qua Zalo. Sau 24 giờ kể từ khi gửi mà Bên B không phản hồi thì coi như Bên B đã đồng ý với hiện trạng đó. Bộ ảnh/video này là căn cứ để xác định tiêu chuẩn hoàn trả phòng.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">7.2 Tiêu chuẩn hoàn trả phòng</p>
+  <p style="margin-bottom:2px;">Khi trả phòng, Bên B phải hoàn trả phòng đúng hiện trạng tại Điều 7.1, trừ hao mòn tự nhiên. Các trường hợp sau không phải hao mòn tự nhiên, Bên B phải sửa chữa hoặc chịu chi phí khắc phục:</p>
+  <p style="margin-left:16px;margin-bottom:2px;">a. Tường, trần có vết đinh, vết dán, vết sơn xịt, vết bút, vết bẩn, ố vàng do khói thuốc hoặc ẩm mốc do Bên B không xử lý: Bên B chịu chi phí sơn lại mặt tường, trần bị ảnh hưởng.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">b. Sàn trầy xước nặng, bong tróc, vỡ gạch do va đập, ố bẩn do không vệ sinh: Bên B chịu chi phí sửa hoặc thay phần bị hư hỏng.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">c. Nhà vệ sinh, bồn cầu, lavabo, vòi sen có cặn bám, ố vàng, mốc do không vệ sinh: Bên B phải vệ sinh sạch trước khi trả phòng.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">d. Nội thất, thiết bị hư hỏng hoặc mất do lỗi của Bên B: Bên B sửa hoặc thay thế bằng thiết bị tương đương. Hư hỏng do lỗi kỹ thuật hoặc hết tuổi thọ thuộc trách nhiệm Bên A.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">e. Phòng phải được dọn sạch, không còn rác, không mùi hôi, không để lại đồ cá nhân.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">7.3 Không hoàn trả đúng tiêu chuẩn</p>
+  <p style="margin-bottom:2px;">Bên B phải tự khắc phục trước khi bàn giao phòng. Nếu Bên B không làm, Bên A thuê người khắc phục và khấu trừ chi phí vào tiền cọc. Chi phí vượt tiền cọc thì Bên B phải trả phần chênh lệch. Trường hợp mất cọc theo Điều 6.2, Bên B trả toàn bộ chi phí này.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">7.4 Thời hạn bàn giao phòng</p>
+  <p style="margin-bottom:2px;">Bên B phải dọn đi và bàn giao phòng trước 23:59 ngày cuối cùng của thời hạn thuê. Nếu hợp đồng chấm dứt trước hạn theo Điều 6.2 thì phải dọn đi ngay khi hợp đồng chấm dứt. Quá hạn mà:</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên B vắng mặt, không liên lạc được: tài sản bỏ lại xử lý theo Điều 4.4.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">- Bên B không chịu dọn đi: Bên A có quyền khởi kiện yêu cầu Tòa án buộc Bên B trả phòng.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 8. KHU VỰC CHUNG VÀ AN NINH TÒA NHÀ</p>
-  <p style="font-weight:700;margin-bottom:2px;">8.1 Quy định khu vực chung:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Bên B chỉ được sử dụng phòng thuê của mình. Mọi tài sản, đồ đạc cá nhân (xe đạp, thùng đồ, túi xách...) không được để ở hành lang, cầu thang, sân hoặc bất kỳ khu vực chung nào trong tòa nhà.</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>b.</strong> Nếu Bên B tự ý để đồ ở khu vực chung, Bên A có quyền yêu cầu dọn dẹp ngay. Nếu Bên B không thực hiện trong vòng 24 giờ, Bên A có quyền di chuyển tài sản đó và không chịu trách nhiệm về hư hỏng hay mất mát.</p>
-  <p style="margin-left:16px;margin-bottom:8px;"><strong>c.</strong> Mọi tài sản để ở khu vực chung ngoài ý muốn của Bên A, nếu bị mất, hư hỏng do bất kỳ nguyên nhân nào, Bên B hoàn toàn tự chịu trách nhiệm. Bên A không bồi thường.</p>
-  <p style="font-weight:700;margin-bottom:2px;">8.2 An ninh ra vào tòa nhà:</p>
-  <p style="margin-left:16px;margin-bottom:2px;"><strong>a.</strong> Tòa nhà sử dụng khóa vân tay tại lối ra vào chính. Bên B chỉ được sử dụng vân tay đã đăng ký của mình để ra vào.</p>
-  <p style="margin-left:16px;margin-bottom:8px;"><strong>b.</strong> Bên B tự chịu trách nhiệm đối với mọi người do mình đưa vào tòa nhà. Mọi mất mát, hư hỏng, trộm cắp tài sản của phòng khác, mất xe hoặc bất kỳ vi phạm pháp luật nào phát sinh từ người do Bên B đưa vào, Bên B chịu toàn bộ trách nhiệm bồi thường cho bên bị thiệt hại và chịu mọi hậu quả pháp lý. Bên A không liên đới.</p>
-  <p style="font-weight:700;margin-bottom:2px;">8.3 Người ở trong phòng thuê:</p>
-  <p style="margin-left:16px;margin-bottom:4px;">Mọi người lưu trú tại phòng thuê phải được Bên B thông báo cho Bên A qua Zalo/SMS, kèm ảnh CCCD, trước khi vào ở, và phải đăng ký tạm trú theo Luật Cư trú 2020. Trường hợp có người lưu trú mà Bên B không thông báo cho Bên A, Bên B chịu hoàn toàn trách nhiệm trước cơ quan có thẩm quyền về việc người đó không đăng ký cư trú. Mọi khoản phạt, chi phí Bên A phải chịu do việc này, Bên B có nghĩa vụ hoàn trả đầy đủ cho Bên A. Tiền nước tính theo số người lưu trú thực tế.</p>
+  <p style="font-weight:700;margin-bottom:2px;">8.1 Khu vực chung</p>
+  <p style="margin-left:16px;margin-bottom:2px;">a. Bên B chỉ được để xe tại khu để xe và sử dụng máy giặt tại khu giặt do Bên A bố trí. Ngoài các khu này, Bên B không được để tài sản, đồ đạc cá nhân ở hành lang, cầu thang, sân hoặc khu vực chung khác của tòa nhà.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">b. Bên B để đồ sai quy định tại điểm a thì phải dọn ngay khi Bên A nhắc qua Zalo/SMS. Quá 24 giờ kể từ khi nhắc mà không dọn, Bên B đồng ý coi như đã từ bỏ đồ đó và Bên A được dọn bỏ.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">c. Tài sản Bên B để sai quy định tại điểm a mà bị mất, hư hỏng thì Bên B tự chịu, Bên A không bồi thường.</p>
+  <p style="font-weight:700;margin-bottom:2px;margin-top:6px;">8.2 An ninh ra vào</p>
+  <p style="margin-left:16px;margin-bottom:2px;">a. Tòa nhà dùng khóa vân tay ở lối ra vào chính. Bên B chỉ được ra vào bằng vân tay đã đăng ký của mình.</p>
+  <p style="margin-left:16px;margin-bottom:2px;">b. Bên B chịu trách nhiệm về người do mình đưa vào tòa nhà. Người đó gây mất mát, hư hỏng, trộm cắp hoặc vi phạm pháp luật thì Bên B phải bồi thường cho người bị thiệt hại.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 9. MIỄN TRÁCH NHIỆM</p>
-  <p><strong>9.1</strong> Bên A không chịu trách nhiệm về tai nạn, thương tích, mất mát tài sản xảy ra trong phạm vi thuê không do lỗi của Bên A gây ra.</p>
-  <p style="margin-bottom:4px;"><strong>9.2</strong> Bên A không chịu bất kỳ trách nhiệm pháp lý nào liên quan đến hành vi vi phạm pháp luật của Bên B và những người do Bên B đưa vào tòa nhà.</p>
+  <p><strong>9.1</strong> Bên A không chịu trách nhiệm về tai nạn, thương tích, mất mát tài sản xảy ra trong phạm vi thuê không do lỗi của Bên A.</p>
+  <p style="margin-bottom:4px;"><strong>9.2</strong> Bên B tự chịu trách nhiệm về hành vi vi phạm pháp luật của mình và của những người do Bên B đưa vào tòa nhà.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 10. LUẬT ÁP DỤNG VÀ GIẢI QUYẾT TRANH CHẤP</p>
-  <p style="font-style:italic;margin-bottom:4px;">(Căn cứ Bộ Luật Tố tụng Dân sự 2015)</p>
+  <p style="font-style:italic;margin-bottom:4px;">(Căn cứ Bộ luật Tố tụng Dân sự 2015)</p>
   <p><strong>10.1</strong> Hợp đồng được điều chỉnh bởi pháp luật Việt Nam.</p>
   <p><strong>10.2</strong> Tranh chấp được ưu tiên giải quyết bằng thương lượng, hòa giải.</p>
-  <p><strong>10.3</strong> Nếu không giải quyết được trong 30 ngày kể từ khi phát sinh tranh chấp, vụ việc sẽ được đưa ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh theo quy định của Bộ Luật Tố tụng Dân sự 2015.</p>
+  <p><strong>10.3</strong> Nếu thương lượng, hòa giải không thành, vụ việc sẽ được đưa ra Tòa án nhân dân có thẩm quyền tại TP. Hồ Chí Minh theo quy định của Bộ luật Tố tụng Dân sự 2015.</p>
   <p style="margin-bottom:4px;"><strong>10.4</strong> Hợp đồng vẫn có hiệu lực trong thời gian tố tụng, trừ phần nội dung đang bị tranh chấp.</p>
   <div style="height:22px;"></div>
 
   <p style="font-weight:700;margin-bottom:4px;">ĐIỀU 11. ĐIỀU KHOẢN CHUNG</p>
   <p><strong>11.1</strong> Hai bên xác nhận đã tự nguyện ký kết, không bị ép buộc, đã đọc và hiểu rõ toàn bộ nội dung hợp đồng, cam kết thực hiện đầy đủ các điều khoản đã thỏa thuận.</p>
-  <p><strong>11.2</strong> Mọi thông tin, tài liệu trao đổi trong quá trình thực hiện hợp đồng được bảo mật, không tiết lộ cho bên thứ ba khi chưa có sự đồng ý của bên còn lại.</p>
+  <p><strong>11.2</strong> Mọi thông tin, tài liệu trao đổi trong quá trình thực hiện hợp đồng được bảo mật, không tiết lộ cho bên thứ ba khi chưa có sự đồng ý của bên còn lại, trừ trường hợp cung cấp cho cơ quan nhà nước có thẩm quyền hoặc phục vụ giải quyết tranh chấp.</p>
   <p><strong>11.3</strong> Nếu một điều khoản bị tuyên vô hiệu, các điều khoản còn lại vẫn có giá trị pháp lý đầy đủ.</p>
-  <p style="margin-bottom:20px;"><strong>11.4</strong> Hợp đồng được lập thành 02 (hai) bản gốc có giá trị pháp lý như nhau, mỗi bên giữ 01 (một) bản.</p>
+  <p style="margin-bottom:20px;"><strong>11.4</strong> Hợp đồng được ký bằng chữ ký điện tử, có giá trị pháp lý như bản gốc, mỗi bên lưu giữ 01 (một) bản.</p>
 
   <p style="text-align:center;margin-bottom:20px;">TP. Hồ Chí Minh, ngày ${signDay} tháng ${signMonth} năm ${signYear}</p>
 
