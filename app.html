@@ -3304,9 +3304,10 @@
 
             // Lấy tài khoản nhận tiền của nhà trước khi dựng giao diện, để biết có phải quỹ tiền mặt không
             let billAccount = null;
-            if (remainingAmount > 0 && building && building.accountId) {
+            const billAccountId = getBillAccountId(bill, building);
+            if (remainingAmount > 0 && billAccountId) {
                 try {
-                    const accountsQuery = query(collection(db, 'accounts'), where('__name__', '==', building.accountId));
+                    const accountsQuery = query(collection(db, 'accounts'), where('__name__', '==', billAccountId));
                     const accountsSnap = await getDocs(accountsQuery);
                     if (!accountsSnap.empty) {
                         billAccount = { id: accountsSnap.docs[0].id, ...accountsSnap.docs[0].data() };
@@ -3487,6 +3488,23 @@
             document.getElementById('bills-screen').classList.remove('hidden');
         }
 
+        // Tài khoản nhận tiền của hóa đơn: hợp đồng có tài khoản riêng thì dùng, không thì theo tòa nhà
+        function getBillAccountId(bill, building) {
+            if (!bill) return '';
+            let contract = bill.contractId ? contracts.find(c => c.id === bill.contractId) : null;
+            if (!contract) {
+                const candidates = contracts.filter(c =>
+                    c.buildingId === bill.buildingId &&
+                    String(c.room) === String(bill.room) &&
+                    (c.representativeId === bill.customerId ||
+                        (Array.isArray(c.customers) && c.customers.includes(bill.customerId)))
+                );
+                contract = candidates.find(c => c.status !== 'terminated') || candidates[0] || null;
+            }
+            if (contract && contract.accountId) return contract.accountId;
+            return (building && building.accountId) || '';
+        }
+
         // QR Payment Functions
         let currentPaymentData = null;
         let cachedBillAccount = null;
@@ -3500,15 +3518,16 @@
             }
             
             const building = buildings.find(b => b.id === bill.buildingId);
-            if (!building || !building.accountId) {
+            const billAccountId = getBillAccountId(bill, building);
+            if (!building || !billAccountId) {
                 alert('Chưa có thông tin tài khoản ngân hàng');
                 return;
             }
-            
+
             try {
                 let account = cachedBillAccount;
-                if (!account || account.id !== building.accountId) {
-                    const accountsQuery = query(collection(db, 'accounts'), where('__name__', '==', building.accountId));
+                if (!account || account.id !== billAccountId) {
+                    const accountsQuery = query(collection(db, 'accounts'), where('__name__', '==', billAccountId));
                     const accountsSnapshot = await getDocs(accountsQuery);
                     if (accountsSnapshot.empty) {
                         alert('Không tìm thấy thông tin tài khoản');

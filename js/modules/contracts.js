@@ -1,7 +1,7 @@
 // js/modules/contracts.js
 
 import { db, addDoc, setDoc, doc, deleteDoc, updateDoc, collection, serverTimestamp, deleteField } from '../firebase.js';
-import { getContracts, getBuildings, getCustomers, getServices, getBills, getState, saveToCache, updateInLocalStorage, deleteFromLocalStorage } from '../store.js';
+import { getContracts, getBuildings, getCustomers, getServices, getBills, getAccounts, getState, saveToCache, updateInLocalStorage, deleteFromLocalStorage } from '../store.js';
 import { 
     showToast, openModal, closeModal,
     formatDateDisplay, convertToDateInputFormat, parseDateInput, parseFormattedNumber, formatMoney,
@@ -1286,6 +1286,21 @@ function openContractModal(options = {}) {
     });
     contractRoomSelect.innerHTML = '<option value="">-- Chọn phòng --</option>';
 
+    // Tải danh sách tài khoản (lấy từ mục Tài khoản, không nhập lại)
+    const contractAccountSelect = document.getElementById('contract-account');
+    if (contractAccountSelect) {
+        contractAccountSelect.innerHTML = '<option value="">-- Theo tòa nhà --</option>';
+        (getAccounts() || []).forEach(account => {
+            const option = document.createElement('option');
+            option.value = account.id;
+            option.textContent = account.bank === 'Cash'
+                ? 'Tiền mặt'
+                : `${account.bank} - ${account.accountHolder || account.accountNumber || 'Chưa rõ'}`;
+            contractAccountSelect.appendChild(option);
+        });
+        contractAccountSelect.value = '';
+    }
+
     if (contractId) {
         // Chế độ Sửa
         contractModalTitle.textContent = 'Sửa Hợp đồng thuê';
@@ -1317,6 +1332,7 @@ function openContractModal(options = {}) {
             document.getElementById('contract-payment-day').value = contract.paymentDay;
             document.getElementById('contract-rent-price').value = formatMoney(contract.rentPrice);
             document.getElementById('contract-deposit').value = formatMoney(contract.deposit);
+            if (contractAccountSelect) contractAccountSelect.value = contract.accountId || '';
 
             // Tải khách hàng
             selectedCustomers = contract.customers || [];
@@ -1362,7 +1378,8 @@ async function handleContractFormSubmit(e) {
     const paymentDay = parseInt(document.getElementById('contract-payment-day').value);
     const rentPrice = parseFormattedNumber(document.getElementById('contract-rent-price').value);
     const deposit = parseFormattedNumber(document.getElementById('contract-deposit').value);
-    
+    const accountId = document.getElementById('contract-account')?.value || null;
+
     const representativeId = document.querySelector('input[name="representative"]:checked')?.value;
     
     if (!buildingId || !room || !startDate || !endDate || !rentPrice) {
@@ -1407,6 +1424,7 @@ async function handleContractFormSubmit(e) {
             paymentDay,
             rentPrice,
             deposit,
+            accountId,
             customers: selectedCustomers,
             representativeId,
             serviceDetails: serviceDetails,

@@ -403,6 +403,32 @@ async function findMatchingBillByCustomer(normalizedDescription) {
 }
 
 /**
+ * Tìm tài khoản riêng của hợp đồng ứng với hóa đơn (nếu có).
+ * Ưu tiên contractId, không có thì khớp tòa nhà + phòng + khách, ưu tiên hợp đồng chưa thanh lý.
+ */
+async function findContractAccountId(bill) {
+  try {
+    if (bill.contractId) {
+      const contractDoc = await db.collection("contracts").doc(bill.contractId).get();
+      if (contractDoc.exists) return contractDoc.data().accountId || "";
+    }
+    const snapshot = await db.collection("contracts")
+        .where("buildingId", "==", bill.buildingId)
+        .get();
+    const candidates = snapshot.docs
+        .map((d) => d.data())
+        .filter((c) => String(c.room) === String(bill.room) &&
+          (c.representativeId === bill.customerId ||
+            (Array.isArray(c.customers) && c.customers.includes(bill.customerId))));
+    const contract = candidates.find((c) => c.status !== "terminated") || candidates[0];
+    return contract?.accountId || "";
+  } catch (error) {
+    console.error("⚠️ Error finding contract account:", error);
+    return "";
+  }
+}
+
+/**
  * Cập nhật hóa đơn (cộng dồn số tiền đã thu) và tạo phiếu thu đúng số tiền của lần chuyển khoản này
  */
 async function updateBillAndCreateTransaction(bill, cassoTransaction) {
@@ -435,7 +461,9 @@ async function updateBillAndCreateTransaction(bill, cassoTransaction) {
     // 3. Tạo phiếu thu tự động - CHỈ đúng số tiền của lần chuyển khoản này, không phải cả hóa đơn
     const transactionItems = await createTransactionItemsFromBill(bill, paymentAmount);
 
-    const accountId = building?.accountId || "";
+    // Hợp đồng có tài khoản riêng thì dùng, không thì theo tòa nhà
+    const contractAccountId = await findContractAccountId(bill);
+    const accountId = contractAccountId || building?.accountId || "";
     if (!accountId) {
       console.error("⚠️ Building has no accountId:", bill.buildingId);
     }

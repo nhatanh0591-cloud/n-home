@@ -11,6 +11,43 @@ import {
 // --- HÀM HELPER ---
 
 /**
+ * Tìm hợp đồng của hóa đơn: ưu tiên contractId, không có thì khớp tòa nhà + phòng + khách.
+ * Nhiều hợp đồng khớp thì ưu tiên hợp đồng chưa thanh lý, rồi hợp đồng bắt đầu muộn nhất.
+ */
+function findContractForBill(bill) {
+    if (!bill) return null;
+    const contracts = getContracts() || [];
+    if (bill.contractId) {
+        const byId = contracts.find(c => c.id === bill.contractId);
+        if (byId) return byId;
+    }
+    const candidates = contracts.filter(c =>
+        c.buildingId === bill.buildingId &&
+        String(c.room) === String(bill.room) &&
+        (c.representativeId === bill.customerId ||
+            (Array.isArray(c.customers) && c.customers.includes(bill.customerId)))
+    );
+    if (candidates.length <= 1) return candidates[0] || null;
+    const startTime = c => safeToDate(c.startDate)?.getTime?.() || 0;
+    return candidates.sort((a, b) => {
+        const aDone = a.status === 'terminated' ? 1 : 0;
+        const bDone = b.status === 'terminated' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return startTime(b) - startTime(a);
+    })[0];
+}
+
+/**
+ * Tài khoản nhận tiền của hóa đơn: hợp đồng có tài khoản riêng thì dùng, không thì theo tòa nhà.
+ */
+function getBillAccountId(bill, building = null) {
+    const contract = findContractForBill(bill);
+    if (contract?.accountId) return contract.accountId;
+    const b = building || getBuildings().find(x => x.id === bill?.buildingId);
+    return b?.accountId || '';
+}
+
+/**
  * Hiển thị kỳ thanh toán với định dạng "Tháng X/YYYY"
  */
 function getDisplayPeriod(bill) {
@@ -1474,11 +1511,11 @@ async function toggleBillStatus(billId, paymentDate = null) {
             // Tạo các items theo hạng mục VỚI CATEGORY ID THỰC
             const items = await createTransactionItemsFromBillWithRealCategories(bill);
             
-            // LẤY ACCOUNT TỪ TÒA NHÀ (đã gán sẵn trong tòa nhà)
-            const accountId = building?.accountId || '';
-            
+            // LẤY ACCOUNT: hợp đồng có tài khoản riêng thì dùng, không thì theo tòa nhà
+            const accountId = getBillAccountId(bill, building);
+
             if (!accountId) {
-                showToast('Tòa nhà chưa có sổ quỹ! Vui lòng gán sổ quỹ cho tòa nhà trước.', 'error');
+                showToast('Tòa nhà chưa có sổ quỹ! Vui lòng gán sổ quỹ cho tòa nhà hoặc hợp đồng trước.', 'error');
                 return;
             }
             
@@ -1716,9 +1753,9 @@ async function collectBillPayment(billId, amount, paymentDate, accountId = null)
             }
         }
         
-        // Sử dụng accountId được chọn, nếu không có thì dùng mặc định từ building
-        const finalAccountId = accountId || building?.accountId || '';
-        
+        // Sử dụng accountId được chọn, nếu không có thì dùng mặc định từ hợp đồng / tòa nhà
+        const finalAccountId = accountId || getBillAccountId(bill, building);
+
         const transactionCode = `PT${Date.now()}`;
         const transactionData = {
             type: 'income',
@@ -1993,9 +2030,9 @@ async function bulkCollect(billIds = null, paymentDate = null, accountId = null)
             // Tạo phiếu thu với hạng mục "Tiền hóa đơn"
             const items = await createTransactionItemsFromBillWithRealCategories(bill);
             
-            // Sử dụng accountId được chọn, nếu không có thì dùng mặc định từ building
-            const finalAccountId = accountId || building?.accountId || '';
-            
+            // Sử dụng accountId được chọn, nếu không có thì dùng mặc định từ hợp đồng / tòa nhà
+            const finalAccountId = accountId || getBillAccountId(bill, building);
+
             if (finalAccountId) {
                 const transactionCode = `PT${new Date().toISOString().replace(/\D/g, '').slice(0, 12)}_${billId.slice(-4)}`;
                 // Sử dụng ngày thu tiền được chọn hoặc ngày hiện tại
@@ -3199,7 +3236,7 @@ async function showBillDetail(billId) {
         targetAccountId = firstTransaction.accountId;
         console.log(`🔒 Hóa đơn đã thu - dùng tài khoản từ phiếu thu: ${targetAccountId}`);
     } else {
-        targetAccountId = building?.accountId;
+        targetAccountId = getBillAccountId(bill, building);
         console.log(`🔄 Hóa đơn chưa thu - dùng tài khoản hiện tại: ${targetAccountId}`);
     }
 
@@ -3978,13 +4015,12 @@ function createTransactionItemsFromBill(bill) {
 /**
  * Load danh sách tài khoản vào dropdown thu tiền
  */
-function loadAccountsToPaymentModal(buildingId) {
+function loadAccountsToPaymentModal(bill) {
     const accountSelect = document.getElementById('payment-account');
     if (!accountSelect) return;
-    
+
     const accounts = getAccounts();
-    const buildings = getBuildings();
-    const building = buildings.find(b => b.id === buildingId);
+    const defaultAccountId = getBillAccountId(bill);
     
     // Xóa các option cũ
     accountSelect.innerHTML = '<option value="">-- Chọn sổ quỹ --</option>';
@@ -4007,9 +4043,9 @@ function loadAccountsToPaymentModal(buildingId) {
         accountSelect.appendChild(option);
     });
     
-    // Set giá trị mặc định từ tòa nhà nếu có
-    if (building && building.accountId) {
-        accountSelect.value = building.accountId;
+    // Set giá trị mặc định: tài khoản riêng của hợp đồng, không có thì của tòa nhà
+    if (defaultAccountId) {
+        accountSelect.value = defaultAccountId;
     } else if (accounts.length > 0) {
         // Nếu không có tài khoản mặc định, chọn tài khoản đầu tiên
         accountSelect.value = accounts[0].id;
@@ -4033,7 +4069,7 @@ function openPaymentModal(billId) {
     document.getElementById('payment-remaining-amount').textContent = formatMoney(remainingAmount);
     
     // Load danh sách sổ quỹ vào dropdown
-    loadAccountsToPaymentModal(bill.buildingId);
+    loadAccountsToPaymentModal(bill);
     
     // Set ngày mặc định là hôm nay
     const today = formatDateDisplay(new Date());
