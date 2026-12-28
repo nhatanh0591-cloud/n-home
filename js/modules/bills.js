@@ -3071,9 +3071,8 @@ async function showBillDetail(billId) {
     setEl('bill-detail-customer-name', customer ? customer.name : 'N/A');
     setEl('bill-detail-address', building ? building.address : 'N/A');
     
-    const billYear = parseDateInput(
-        bill.createdAt ? safeToDate(bill.createdAt) : bill.billDate
-    ).getFullYear();
+    // Năm trên tiêu đề lấy theo ngày lập hóa đơn, không theo lúc bấm tạo (hóa đơn tháng 1 có thể tạo từ cuối năm trước)
+    const billYear = (parseDateInput(bill.billDate) || safeToDate(bill.createdAt)).getFullYear();
     setEl('bill-detail-title', `Hóa Đơn Tiền Nhà Tháng ${String(bill.period).padStart(2, '0')}-${billYear}`);
 
     const tableBody = document.getElementById('bill-detail-services-table');
