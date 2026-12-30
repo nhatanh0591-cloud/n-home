@@ -4,6 +4,7 @@ import { db, addDoc, setDoc, doc, deleteDoc, collection, serverTimestamp } from 
 import { getBuildings, getServices, getAccounts, getState, saveToCache, updateInLocalStorage, deleteFromLocalStorage } from '../store.js';
 import { showToast, openModal, closeModal, formatNumber, formatMoney, exportToExcel, showConfirm, attachDateSlashMask } from '../utils.js';
 import { processSignatureFile } from './signature-utils.js';
+import { initLandlordContract, loadContractPages, isProcessingContractPages, uploadContractPages, deleteContractFiles, openContractViewer } from './landlord-contract.js';
 
 // --- BIẾN CỤC BỘ CHO MODULE ---
 let currentBuildingServices = []; // Dịch vụ tạm thời khi chỉnh sửa tòa nhà
@@ -99,6 +100,8 @@ export function initBuildings() {
     initImportModal();
     attachDateSlashMask(document.getElementById('building-landlord-dob'));
     attachDateSlashMask(document.getElementById('building-landlord-id-issue-date'));
+
+    initLandlordContract();
 
     // Upload ảnh chữ ký chủ nhà
     landlordSigPlaceholder?.addEventListener('click', () => landlordSigInput.click());
@@ -212,6 +215,10 @@ function renderBuildingsTable(buildings) {
             }
         }
 
+        const hasContract = (building.landlordContractPages || []).length > 0;
+        const contractBtnColor = hasContract ? 'bg-blue-500 hover:bg-blue-600' : 'bg-gray-300 hover:bg-gray-400';
+        const contractBtnTitle = hasContract ? 'Xem hợp đồng chủ nhà' : 'Chưa có hợp đồng chủ nhà';
+
         // 🖥️ RENDER DESKTOP ROW
         const tr = document.createElement('tr');
         tr.className = 'border-b hover:bg-gray-50';
@@ -226,6 +233,9 @@ function renderBuildingsTable(buildings) {
             </td>
             <td class="py-4 px-4">
                 <div class="flex gap-3">
+                    <button data-id="${building.id}" class="view-landlord-contract-btn w-8 h-8 rounded ${contractBtnColor} flex items-center justify-center" title="${contractBtnTitle}">
+                        <svg class="w-4 h-4 text-white pointer-events-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 100-2H7z" clip-rule="evenodd"/></svg>
+                    </button>
                     <button data-id="${building.id}" class="edit-building-btn w-8 h-8 rounded bg-gray-500 hover:bg-gray-600 flex items-center justify-center" title="Sửa">
                         <svg class="w-4 h-4 text-white pointer-events-none" fill="currentColor" viewBox="0 0 20 20"><path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/></svg>
                     </button>
@@ -284,6 +294,10 @@ function renderBuildingsTable(buildings) {
                     </span>
                 </div>
                 <div class="mobile-card-actions">
+                    <button data-id="${building.id}" class="view-landlord-contract-btn ${contractBtnColor} text-white">
+                        <svg class="w-4 h-4 pointer-events-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 100-2H7z" clip-rule="evenodd"/></svg>
+                        Hợp đồng
+                    </button>
                     <button data-id="${building.id}" class="edit-building-btn bg-gray-500 hover:bg-gray-600 text-white">
                         <svg class="w-4 h-4 pointer-events-none" fill="currentColor" viewBox="0 0 20 20"><path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/></svg>
                         Sửa
@@ -334,6 +348,7 @@ async function handleBodyClick(e) {
         document.getElementById('building-landlord-current-address').value = '';
         currentLandlordSignature = null;
         renderLandlordSignature();
+        loadContractPages(null);
 
         loadAccountsToDropdown();
         openModal(buildingModal);
@@ -376,6 +391,7 @@ async function handleBodyClick(e) {
             document.getElementById('building-landlord-current-address').value = building.landlordCurrentAddress || '';
             currentLandlordSignature = building.landlordSignatureImage || null;
             renderLandlordSignature();
+            loadContractPages(building);
 
             loadAccountsToDropdown();
             
@@ -398,13 +414,20 @@ async function handleBodyClick(e) {
             openModal(buildingModal);
         }
     }
+    // Nút "Hợp đồng" (xem hình hợp đồng với chủ nhà)
+    else if (target.classList.contains('view-landlord-contract-btn')) {
+        openContractViewer(getBuildings().find(b => b.id === id));
+    }
     // Nút "Xóa" tòa nhà
     else if (target.classList.contains('delete-building-btn')) {
         const confirmed = await showConfirm('Bạn có chắc muốn xóa tòa nhà này?', 'Xác nhận xóa');
         if (confirmed) {
             try {
+                const contractPaths = getContractPaths(id);
+
                 // Delete Firebase
                 await deleteDoc(doc(db, 'buildings', id));
+                deleteContractFiles(contractPaths);
                 
                 // Delete localStorage
                 deleteFromLocalStorage('buildings', id);
@@ -548,6 +571,11 @@ async function handleBodyClick(e) {
     }
 }
 
+function getContractPaths(buildingId) {
+    const building = getBuildings().find(b => b.id === buildingId);
+    return (building?.landlordContractPages || []).map(p => p.path);
+}
+
 /**
  * Xử lý khi submit form Thêm/Sửa Tòa nhà
  */
@@ -569,6 +597,16 @@ async function handleBuildingFormSubmit(e) {
         showToast('Vui lòng nhập đầy đủ thông tin!', 'error');
         return;
     }
+
+    if (isProcessingContractPages()) {
+        showToast('Đang xử lý hình hợp đồng, chờ chút rồi bấm Lưu lại!', 'error');
+        return;
+    }
+
+    const submitBtn = buildingForm.querySelector('button[type="submit"]');
+    if (submitBtn.disabled) return;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Đang lưu...';
 
     try {
         // Lọc ra các dịch vụ mới (nếu có)
@@ -625,6 +663,13 @@ async function handleBuildingFormSubmit(e) {
         buildingData.landlordCurrentAddress = document.getElementById('building-landlord-current-address').value.trim() || null;
         buildingData.landlordSignatureImage = currentLandlordSignature || null;
 
+        // Hình hợp đồng chủ nhà: tải lên SAU khi đã đọc hết form, vì bước này có thể lâu
+        const contractPages = await uploadContractPages((done, total) => {
+            submitBtn.textContent = `Đang tải hình ${done}/${total}...`;
+        });
+        buildingData.landlordContractPages = contractPages.saved;
+        submitBtn.textContent = 'Đang lưu...';
+
         let buildingId = id;
         if (id) {
             // Update Firebase
@@ -654,6 +699,8 @@ async function handleBuildingFormSubmit(e) {
             showToast('Thêm tòa nhà thành công!');
         }
 
+        deleteContractFiles(contractPages.removed);
+
         // ✅ ĐỒNG BỘ: Cập nhật field "buildings" cho từng dịch vụ
         for (const service of finalServices) {
             if (!service.isNew) { // Chỉ cập nhật dịch vụ đã tồn tại
@@ -671,10 +718,14 @@ async function handleBuildingFormSubmit(e) {
             }
         }
 
-        closeModal(buildingModal);
+        // Chỉ đóng nếu form vẫn đang ở tòa nhà vừa lưu (người dùng có thể đã mở tòa nhà khác lúc chờ)
+        if (document.getElementById('building-id').value === id) closeModal(buildingModal);
         // Store listener sẽ tự động cập nhật UI
     } catch (error) {
         showToast('Lỗi lưu tòa nhà: ' + error.message, 'error');
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Lưu';
     }
 }
 
@@ -796,7 +847,9 @@ async function handleBulkDelete() {
     try {
         // Bulk delete Firebase + localStorage
         for (const building of selected) {
+            const contractPaths = getContractPaths(building.id);
             await deleteDoc(doc(db, 'buildings', building.id));
+            deleteContractFiles(contractPaths);
             deleteFromLocalStorage('buildings', building.id);
         }
         

@@ -1,7 +1,7 @@
 // admin-sw.js
 // Service Worker cho N-Home PWA
 
-const CACHE_NAME = 'n-home-admin-v12';
+const CACHE_NAME = 'n-home-admin-v13';
 const urlsToCache = [
     '/index.html',
     '/styles.css',
@@ -15,6 +15,7 @@ const urlsToCache = [
     '/js/modules/bills.js',
     '/js/modules/customers.js',
     '/js/modules/buildings.js',
+    '/js/modules/landlord-contract.js',
     '/js/modules/contracts.js',
     '/js/modules/services.js',
     '/js/modules/transactions.js',
