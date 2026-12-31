@@ -194,6 +194,14 @@ export function initBills() {
         showToast('Bỏ chọn thành công!');
     });
 
+    // Mở web luôn bắt đầu bằng năm hiện tại, bỏ giá trị cũ do trình duyệt khôi phục
+    filterYearEl.value = '';
+    syncDefaultYearFilter();
+    // Quay lại tab đã mở từ năm trước -> cập nhật sang năm mới
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && syncDefaultYearFilter()) applyBillFilters();
+    });
+
     // Lắng nghe bộ lọc
     filterBuildingEl.addEventListener('change', handleBuildingFilterChange);
     filterRoomEl.addEventListener('change', applyBillFilters);
@@ -615,6 +623,23 @@ function updateBillStats() {
     pendingAmountEl.textContent = formatMoney(pendingAmount) + ' VNĐ';
 }
 
+// Năm mặc định đã tự điền lần gần nhất
+let lastDefaultYear = null;
+
+/**
+ * Đặt bộ lọc năm mặc định theo năm hiện tại.
+ * Sang năm mới (tab vẫn mở) thì tự nhảy theo, trừ khi người dùng đã tự chọn năm khác.
+ * Trả về true nếu bộ lọc bị thay đổi.
+ */
+function syncDefaultYearFilter() {
+    const currentYear = new Date().getFullYear().toString();
+    const yearChanged = lastDefaultYear !== currentYear && filterYearEl.value === lastDefaultYear;
+    lastDefaultYear = currentYear;
+    if (filterYearEl.value && !yearChanged) return false;
+    filterYearEl.value = currentYear;
+    return true;
+}
+
 /**
  * Tải các dropdown bộ lọc
  */
@@ -628,10 +653,7 @@ function loadBillFilterOptions() {
     });
     filterBuildingEl.value = currentBuilding;
     
-    // Set năm hiện tại làm mặc định nếu chưa có giá trị
-    if (!filterYearEl.value) {
-        filterYearEl.value = new Date().getFullYear().toString();
-    }
+    syncDefaultYearFilter();
     
     // Cập nhật phòng
     handleBuildingFilterChange();
