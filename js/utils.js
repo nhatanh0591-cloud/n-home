@@ -323,7 +323,7 @@ export const closeModal = (modalEl) => {
 /**
  * Xuất dữ liệu ra file Excel
  */
-export function exportToExcel(data, fileName, dropdownConfig = null, columnFormats = null, guideSheetData = null) {
+export function exportToExcel(data, fileName, dropdownConfig = null, columnFormats = null, guideSheetData = null, appendDate = true) {
     try {
         if (!data || data.length === 0) {
             showToast('Không có dữ liệu để xuất!', 'error');
@@ -412,7 +412,7 @@ export function exportToExcel(data, fileName, dropdownConfig = null, columnForma
         }
         
         const timestamp = new Date().toISOString().slice(0, 10);
-        const fullFileName = `${fileName}_${timestamp}.xlsx`;
+        const fullFileName = appendDate ? `${fileName}_${timestamp}.xlsx` : `${fileName}.xlsx`;
         
         XLSX.writeFile(wb, fullFileName);
         

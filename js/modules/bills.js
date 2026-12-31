@@ -3551,8 +3551,9 @@ function downloadBillTemplate(buildingId, month, year) {
         templateData.push(row);
     });
 
-    const timestamp = new Date().getTime();
-    exportToExcel(templateData, `Mau_Hoa_Don_Thang_${month}_Nam_${year}_${building.code}_${timestamp}`);
+    // Tên file: <mã tòa nhà>_T<tháng>, thay ký tự không hợp lệ trong tên file (vd 109/6DT -> 109_6DT)
+    const safeBuildingCode = String(building.code).replace(/[\\/:*?"<>|]/g, '_');
+    exportToExcel(templateData, `${safeBuildingCode}_T${month}`, null, null, null, false);
     showToast(`Đã tải file mẫu hoàn chỉnh cho tháng ${month}/${year}! (${contracts.length} phòng với ${services.length} dịch vụ)`);
 }
 
