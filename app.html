@@ -1158,10 +1158,13 @@
             </div>
 
             <!-- Content -->
-            <div class="px-3 pt-2 pb-2 flex-1 flex flex-col overflow-y-auto">
-                <div id="bill-detail-content" class="my-auto">
+            <div class="px-3 pt-4 pb-2 flex-1 flex flex-col overflow-y-auto">
+                <!-- Khoảng trống trên 1 phần, dưới 2 phần: hóa đơn nằm hơi cao hơn giữa màn hình; hóa đơn dài thì tự co về 0 -->
+                <div style="flex:1 0 0;"></div>
+                <div id="bill-detail-content" class="flex-shrink-0">
                     <!-- Bill detail content -->
                 </div>
+                <div style="flex:2 0 0;"></div>
             </div>
         </div>
     </div>
