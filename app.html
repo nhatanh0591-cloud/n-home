@@ -1176,6 +1176,7 @@
         import { getStorage, ref, uploadBytes, getDownloadURL } from 'https://www.gstatic.com/firebasejs/9.17.1/firebase-storage.js';
         import { processSignatureFile } from './js/modules/signature-utils.js';
         import { cleanupAfterPrint, getBuildingShortCode, getBirthYear } from './js/utils.js';
+        import { getBankBin } from './js/modules/bank-codes.js';
 
         // Firebase config
         const firebaseConfig = {
@@ -3512,15 +3513,12 @@
                 try {
                     {
                         const account = billAccount;
-                        if (account.accountNumber) {
-                            const BANK_ID_MAP = {
-                                'VietcomBank': '970436', 'BIDV': '970418', 'VietinBank': '970415',
-                                'Agribank': '970405', 'ACB': '970416', 'Techcombank': '970407',
-                                'MBBank': '970422', 'MB Bank': '970422', 'TPBank': '970423', 'Sacombank': '970403',
-                                'HDBank': '970437', 'VPBank': '970432', 'SHB': '970443',
-                                'Eximbank': '970431', 'MSB': '970426', 'OCB': '970448', 'Nam A Bank': '970428'
-                            };
-                            const bankId = BANK_ID_MAP[account.bank] || '970416';
+                        const bankId = getBankBin(account.bank);
+                        if (!bankId) {
+                            // Không có mã ngân hàng thì không hiện QR, tránh chuyển nhầm sang ngân hàng khác
+                            const qrImg = document.getElementById('invoice-qr-img');
+                            if (qrImg) qrImg.style.display = 'none';
+                        } else if (account.accountNumber) {
                             let qrContent = 'CHUYEN KHOAN';
                             if (currentUser?.name) {
                                 qrContent = currentUser.name.toUpperCase()
@@ -3610,28 +3608,11 @@
                     return;
                 }
                 
-                // Bank ID mapping
-                const BANK_ID_MAP = {
-                    'VietcomBank': '970436',
-                    'BIDV': '970418', 
-                    'VietinBank': '970415',
-                    'Agribank': '970405',
-                    'ACB': '970416',
-                    'Techcombank': '970407',
-                    'MBBank': '970422',
-                    'MB Bank': '970422',
-                    'TPBank': '970423',
-                    'Sacombank': '970403',
-                    'HDBank': '970437',
-                    'VPBank': '970432',
-                    'SHB': '970443',
-                    'Eximbank': '970431',
-                    'MSB': '970426',
-                    'OCB': '970448',
-                    'Nam A Bank': '970428'
-                };
-                
-                const bankId = BANK_ID_MAP[account.bank] || '970416';
+                const bankId = getBankBin(account.bank);
+                if (!bankId) {
+                    alert('Chưa tạo được mã QR cho ngân hàng này, vui lòng liên hệ quản lý');
+                    return;
+                }
                 const accountNumber = account.accountNumber;
                 const accountName = account.accountHolder || 'KHACH HANG';
                 const amount = bill.totalAmount - (bill.paidAmount || 0);

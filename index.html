@@ -3599,7 +3599,7 @@
                 <h3 class="text-lg font-semibold" id="account-modal-title">Tài khoản ngân hàng</h3>
                 <button id="close-account-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
             </div>
-            <form id="account-form" class="p-6">
+            <form id="account-form" class="p-6" style="max-height:calc(100vh - 110px);overflow-y:auto;">
                 <input type="hidden" id="account-id">
                 
                 <div class="mb-4">
@@ -3629,10 +3629,10 @@
                         <option value="BacABank">BacABank - Ngân hàng TMCP Bắc Á</option>
                         <option value="KienLongBank">Kienlongbank - Ngân hàng TMCP Kiên Long</option>
                         <option value="Nam A Bank">Nam A Bank - Ngân hàng TMCP Nam Á</option>
-                        <option value="OCB">OceanBank - Ngân hàng Thương mại TNHH MTV Đại Dương</option>
+                        <option value="OceanBank">OceanBank - Ngân hàng Thương mại TNHH MTV Đại Dương</option>
                         <option value="PG Bank">PG Bank - Ngân hàng TMCP Xăng dầu Petrolimex</option>
                         <option value="Cake">CAKE - Ngân hàng số CAKE by VPBank</option>
-                        <option value="Timo">Timo - Ngân hàng số Timo by VPBank</option>
+                        <option value="Timo">Timo - Ngân hàng số Timo by Bản Việt</option>
                         <option value="Ubank">Ubank - Ngân hàng số Ubank by VPBank</option>
                         <option value="Cash">Tiền mặt</option>
                     </select>
@@ -3646,6 +3646,14 @@
                 <div class="mb-4" id="account-number-field">
                     <label for="account-number" class="block mb-2 text-sm font-medium">Số tài khoản</label>
                     <input type="text" id="account-number" class="w-full p-2.5 border rounded-lg bg-white" placeholder="1234567890">
+                </div>
+
+                <!-- QR quét thử để kiểm tra đúng chủ tài khoản trước khi lưu -->
+                <div id="account-qr-preview" class="mb-4 p-3 border rounded-lg" style="display:none;">
+                    <div style="display:flex;align-items:center;gap:16px;">
+                        <img id="account-qr-img" alt="QR quét thử" style="width:170px;height:170px;flex-shrink:0;display:none;">
+                        <p id="account-qr-text" class="text-sm"></p>
+                    </div>
                 </div>
 
                 <div class="pt-4 flex justify-end gap-3">

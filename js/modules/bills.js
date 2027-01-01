@@ -7,6 +7,7 @@ import {
     formatDateDisplay, convertToDateInputFormat, parseDateInput, parseFormattedNumber, formatMoney, 
     importFromExcel, exportToExcel, showConfirm, getCurrentDateString, formatDateForStorage, safeToDate
 } from '../utils.js';
+import { getBankBin } from './bank-codes.js';
 
 // --- HÀM HELPER ---
 
@@ -3289,26 +3290,6 @@ async function showBillDetail(billId) {
     }
 
     // Hàm tìm account và set QR
-    const BANK_ID_MAP = {
-        'VietcomBank': '970436',
-        'BIDV': '970418', 
-        'VietinBank': '970415',
-        'Agribank': '970405',
-        'ACB': '970416',
-        'Techcombank': '970407',
-        'MBBank': '970422',
-        'MB Bank': '970422',
-        'TPBank': '970423',
-        'Sacombank': '970403',
-        'HDBank': '970437',
-        'VPBank': '970432',
-        'SHB': '970443',
-        'Eximbank': '970431',
-        'MSB': '970426',
-        'OCB': '970448',
-        'Nam A Bank': '970428'
-    };
-    
     const trySetQR = () => {
         if (!targetAccountId || !qrImg) return false;
         const accounts = getAccounts();
@@ -3333,9 +3314,16 @@ async function showBillDetail(billId) {
             qrImg.style.display = 'none';
             return true;
         }
+
+        // Không có mã ngân hàng thì không hiện QR, tránh chuyển nhầm sang ngân hàng khác
+        const bankId = getBankBin(assignedAccount.bank);
+        if (!bankId) {
+            qrImg.style.display = 'none';
+            showToast(`Không tạo được QR: chưa có mã của ngân hàng ${assignedAccount.bank || ''}`, 'error');
+            return true;
+        }
         qrImg.style.display = 'block';
 
-        const bankId = BANK_ID_MAP[assignedAccount.bank] || assignedAccount.bankId || '970416';
         const accountNo = assignedAccount.accountNumber;
         const accountName = assignedAccount.accountHolder || 'KHACH HANG';
 

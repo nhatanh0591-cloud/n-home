@@ -20,6 +20,7 @@ const urlsToCache = [
     '/js/modules/services.js',
     '/js/modules/transactions.js',
     '/js/modules/accounts.js',
+    '/js/modules/bank-codes.js',
     '/js/modules/reports.js',
     '/js/modules/notifications.js',
     '/js/modules/tasks.js',

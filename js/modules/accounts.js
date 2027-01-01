@@ -3,46 +3,7 @@
 import { db, addDoc, setDoc, doc, deleteDoc, collection, serverTimestamp, query, orderBy, getDocs } from '../firebase.js';
 import { getAccounts, getState, saveToCache, updateInLocalStorage, deleteFromLocalStorage } from '../store.js';
 import { showToast, openModal, closeModal, showConfirm } from '../utils.js';
-
-// --- MAPPING NGÂN HÀNG VÀ MÃ BIN ---
-const BANK_ID_MAP = {
-    'VietcomBank': '970436',
-    'BIDV': '970418', 
-    'VietinBank': '970415',
-    'Agribank': '970405',
-    'ACB': '970416',
-    'Techcombank': '970407',
-    'MBBank': '970422',
-    'MB Bank': '970422',
-    'TPBank': '970423',
-    'Sacombank': '970403',
-    'HDBank': '970437',
-    'VPBank': '970432',
-    'SHB': '970443',
-    'Eximbank': '970431',
-    'MSB': '970426',
-    'HSBC': '970442',
-    'StandardChartered': '970410',
-    'ANZ': '970409',
-    'UOB': '970458',
-    'Shinhan': '970424',
-    'CIMB': '970444',
-    'VIB': '970441',
-    'LienVietPostBank': '970449',
-    'OCB': '970448',
-    'BacABank': '970409',
-    'Kienlongbank': '970452',
-    'DongABank': '970406',
-    'VietABank': '970427',
-    'NCB': '970419',
-    'SaigonBank': '970400',
-    'ABBank': '970425',
-    'VietCapitalBank': '970454',
-    'SeABank': '970440',
-    'COOPBANK': '970446',
-    'PGBank': '970430',
-    'Nam A Bank': '970428'
-};
+import { getBankBin } from './bank-codes.js';
 
 // --- BIẾN CỤC BỘ CHO MODULE ---
 let accountsCache = []; // Cache tài khoản
@@ -56,6 +17,7 @@ const accountsListEl = document.getElementById('accounts-list');
 const accountModal = document.getElementById('account-modal');
 const accountModalTitle = document.getElementById('account-modal-title');
 const accountForm = document.getElementById('account-form');
+let accountQrTimer = null;
 
 // --- HÀM CHÍNH ---
 
@@ -69,6 +31,8 @@ export function initAccounts() {
     // Lắng nghe form submit
     if (accountForm) {
         accountForm.addEventListener('submit', handleAccountFormSubmit);
+        document.getElementById('account-bank')?.addEventListener('change', updateAccountQrPreview);
+        document.getElementById('account-number')?.addEventListener('input', updateAccountQrPreview);
     }
 
     // Lắng nghe select all
@@ -274,7 +238,53 @@ function openAccountModal(account = null) {
         document.getElementById('account-number-field').style.display = 'block';
     }
     
+    updateAccountQrPreview();
     openModal(accountModal);
+}
+
+/**
+ * Hiện QR quét thử theo ngân hàng + số tài khoản đang nhập,
+ * để kiểm tra tên chủ tài khoản bằng app ngân hàng trước khi lưu
+ */
+function updateAccountQrPreview() {
+    const box = document.getElementById('account-qr-preview');
+    const img = document.getElementById('account-qr-img');
+    const text = document.getElementById('account-qr-text');
+    if (!box || !img || !text) return;
+
+    // Ẩn ngay QR cũ để không quét nhầm mã của số trước đó
+    clearTimeout(accountQrTimer);
+    img.onload = null;
+    img.onerror = null;
+    img.removeAttribute('src');
+    img.style.display = 'none';
+
+    const bank = document.getElementById('account-bank').value;
+    const accountNumber = document.getElementById('account-number').value.replace(/\s/g, '');
+    if (!bank || bank === 'Cash' || !accountNumber) {
+        box.style.display = 'none';
+        return;
+    }
+
+    box.style.display = 'block';
+    const bankId = getBankBin(bank);
+    if (!bankId) {
+        text.textContent = 'Ngân hàng này chưa có mã nên không tạo được QR.';
+        return;
+    }
+
+    text.textContent = 'Đang tạo QR...';
+    // Chờ gõ xong mới tải QR
+    accountQrTimer = setTimeout(() => {
+        img.onload = () => {
+            img.style.display = 'block';
+            text.textContent = 'Mở app ngân hàng quét thử mã này. Thấy đúng tên chủ tài khoản thì hãy bấm Hoàn tất, không cần chuyển tiền.';
+        };
+        img.onerror = () => {
+            text.textContent = 'Không tải được QR. Kiểm tra lại số tài khoản hoặc kết nối mạng.';
+        };
+        img.src = `https://img.vietqr.io/image/${bankId}-${encodeURIComponent(accountNumber)}-qr_only.jpg`;
+    }, 600);
 }
 
 /**
@@ -286,7 +296,7 @@ async function handleAccountFormSubmit(e) {
     const id = document.getElementById('account-id').value;
     const bank = document.getElementById('account-bank').value;
     const accountHolder = document.getElementById('account-holder').value;
-    const accountNumber = document.getElementById('account-number').value;
+    const accountNumber = document.getElementById('account-number').value.replace(/\s/g, '');
     
     // Validation khác nhau cho tiền mặt và ngân hàng
     if (!bank) {
@@ -302,7 +312,7 @@ async function handleAccountFormSubmit(e) {
     try {
         const accountData = {
             bank,
-            bankId: BANK_ID_MAP[bank] || '970416', // Mã BIN cho VietQR
+            bankId: getBankBin(bank), // Mã BIN cho VietQR
             accountHolder: bank === 'Cash' ? 'Quỹ tiền mặt' : accountHolder,
             accountNumber: bank === 'Cash' ? 'CASH' : accountNumber,
             code: id ? accountsCache.find(a => a.id === id)?.code : `TK${Date.now().toString().slice(-6)}`,
