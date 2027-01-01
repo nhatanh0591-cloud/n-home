@@ -557,6 +557,28 @@
             </div>
         </div>
 
+        <!-- Thông báo lưu ý thanh toán: hiện mỗi lần mở app, phải bấm nút mới đóng -->
+        <div id="payment-notice" tabindex="-1" role="alertdialog" aria-modal="true" aria-labelledby="payment-notice-title" aria-describedby="payment-notice-message payment-notice-warning"
+             style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 9000; outline: none; display: none; overflow-y: auto; overscroll-behavior: contain; padding: 20px;">
+            <div style="background: white; border-radius: 20px; padding: 28px 22px 22px; margin: auto; width: 100%; max-width: 360px; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,0.3);">
+                <div style="width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 50%; background: #ffedd5; display: flex; align-items: center; justify-content: center;">
+                    <svg width="36" height="36" fill="none" stroke="#ea580c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>
+                    </svg>
+                </div>
+                <h2 id="payment-notice-title" style="margin: 0 0 12px; font-size: 20px; line-height: 1.35; font-weight: 700; color: #1f2937;"></h2>
+                <p id="payment-notice-message" style="margin: 0 0 16px; font-size: 16px; line-height: 1.55; color: #374151;"></p>
+                <div style="display: flex; align-items: center; gap: 12px; text-align: left; background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 14px; margin-bottom: 16px;">
+                    <svg width="28" height="28" style="flex-shrink: 0;" fill="none" stroke="#dc2626" stroke-width="2.4" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>
+                    </svg>
+                    <p id="payment-notice-warning" style="margin: 0; font-size: 16px; line-height: 1.45; font-weight: 700; color: #b91c1c;"></p>
+                </div>
+                <p id="payment-notice-support" style="margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #4b5563; white-space: pre-line;"></p>
+                <button id="payment-notice-btn" type="button" style="width: 100%; background: #15803d; color: white; border: none; padding: 14px 20px; border-radius: 12px; font-size: 17px; font-weight: 700; cursor: pointer;"></button>
+            </div>
+        </div>
+
         <!-- Login Screen -->
         <div id="login-screen" class="hidden gradient-bg h-screen">
             <div class="pt-8 px-6">
@@ -1201,6 +1223,13 @@
         // Language System - Only translate labels, not data values
         const translations = {
             vi: {
+                // Thông báo lưu ý thanh toán khi mở app
+                paymentNoticeTitle: "Lưu ý thanh toán tiền nhà",
+                paymentNoticeMessage: "Quý khách vui lòng chờ Quản lý tòa nhà gửi thông tin thanh toán rồi mới chuyển tiền nhà.",
+                paymentNoticeWarning: "KHÔNG chuyển tiền vào số tài khoản cũ",
+                paymentNoticeSupport: "Nếu cần hỗ trợ, vui lòng liên hệ Quản lý tòa nhà.\nXin cảm ơn Quý khách!",
+                paymentNoticeButton: "Tôi đã hiểu",
+
                 // Navigation
                 home: "Trang chủ",
                 bills: "Hóa đơn",
@@ -1352,6 +1381,13 @@
                 avatarUpdated: "Đã cập nhật ảnh đại diện!"
             },
             en: {
+                // Thông báo lưu ý thanh toán khi mở app
+                paymentNoticeTitle: "Rent payment notice",
+                paymentNoticeMessage: "Please wait for the building manager to send you the payment details before transferring your rent.",
+                paymentNoticeWarning: "DO NOT transfer money to the old bank account",
+                paymentNoticeSupport: "If you need help, please contact the building manager.\nThank you!",
+                paymentNoticeButton: "I understand",
+
                 // Navigation
                 home: "Home",
                 bills: "Bills",
@@ -2685,6 +2721,35 @@
             document.getElementById('home-screen').classList.add('hidden');
         }
 
+        // --- THÔNG BÁO LƯU Ý THANH TOÁN ---
+        const PAYMENT_NOTICE_REOPEN_MS = 30 * 60 * 1000; // Rời app quá 30 phút rồi quay lại thì tính là mở app lần mới
+        let appHiddenAt = null;
+
+        function showPaymentNotice() {
+            const button = document.getElementById('payment-notice-btn');
+            document.getElementById('payment-notice-title').textContent = t('paymentNoticeTitle');
+            document.getElementById('payment-notice-message').textContent = t('paymentNoticeMessage');
+            document.getElementById('payment-notice-warning').textContent = t('paymentNoticeWarning');
+            document.getElementById('payment-notice-support').textContent = t('paymentNoticeSupport');
+            button.textContent = t('paymentNoticeButton');
+            const notice = document.getElementById('payment-notice');
+            notice.style.display = 'flex';
+            notice.focus({ preventScroll: true });
+        }
+
+        document.getElementById('payment-notice-btn').addEventListener('click', () => {
+            document.getElementById('payment-notice').style.display = 'none';
+        });
+
+        // Điện thoại thường giữ app chạy ngầm nên mở lại không tải lại trang
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                appHiddenAt = Date.now();
+            } else if (currentUser && appHiddenAt && Date.now() - appHiddenAt >= PAYMENT_NOTICE_REOPEN_MS) {
+                showPaymentNotice();
+            }
+        });
+
         async function showHome(customer) {
             currentUser = customer;
             customerData = customer; // Set global customerData for language system
@@ -2731,6 +2796,7 @@
             // Hiện giao diện ngay, chưa cần đợi data
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('home-screen').classList.remove('hidden');
+            showPaymentNotice();
             
             // Load data trong background
             await loadUserData(customer.id);
