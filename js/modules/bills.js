@@ -49,6 +49,17 @@ function getBillAccountId(bill, building = null) {
 }
 
 /**
+ * Tên sổ quỹ của hóa đơn để hiện ở danh sách: dòng chính là ngân hàng, dòng phụ là chủ tài khoản.
+ */
+function getBillAccountLabel(bill, building, accounts) {
+    const accountId = getBillAccountId(bill, building);
+    const account = accountId ? accounts.find(a => a.id === accountId) : null;
+    if (!account) return { name: 'Chưa gán', detail: '', assigned: false };
+    if (account.bank === 'Cash') return { name: 'Tiền mặt', detail: '', assigned: true };
+    return { name: account.bank, detail: account.accountHolder || account.accountNumber || 'Chưa rõ', assigned: true };
+}
+
+/**
  * Hiển thị kỳ thanh toán với định dạng "Tháng X/YYYY"
  */
 function getDisplayPeriod(bill) {
@@ -430,12 +441,14 @@ function renderBillsTable(bills) {
     
     const buildings = getBuildings();
     const customers = getCustomers();
+    const accounts = getAccounts();
     
     billsToShow.forEach(bill => {
         const building = buildings.find(b => b.id === bill.buildingId);
         const customer = customers.find(c => c.id === bill.customerId);
         const billNumber = `INV${(bill.id || '').slice(-6).toUpperCase()}`;
         const isApproved = bill.approved === true;
+        const fund = getBillAccountLabel(bill, building, accounts);
         
         const tr = document.createElement('tr');
         tr.className = 'border-b hover:bg-gray-50';
@@ -469,6 +482,10 @@ function renderBillsTable(bills) {
             <td class="py-4 px-4">${bill.isTerminationBill ? '-' : getDisplayPeriod(bill)}</td>
             <td class="py-4 px-4">${bill.isTerminationBill ? '-' : formatMoney(bill.totalAmount)}</td>
             <td class="py-4 px-4">${bill.isTerminationBill ? '-' : formatMoney(bill.paidAmount || 0)}</td>
+            <td class="py-4 px-4">
+                ${bill.isTerminationBill ? '-' : `<div class="${fund.assigned ? 'font-medium' : 'text-red-600'}">${fund.name}</div>
+                ${fund.detail ? `<div class="text-sm text-gray-500">${fund.detail}</div>` : ''}`}
+            </td>
             <td class="py-4 px-4">
                 <span class="px-2 py-1 rounded-full text-xs font-medium ${bill.isTerminationBill ? (bill.approved ? 'bg-gray-100 text-gray-800' : 'bg-orange-100 text-orange-800') : (bill.status === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800')}">
                     ${bill.isTerminationBill ? (bill.approved ? 'Đã thanh lý' : 'Chờ thanh lý') : (bill.status === 'paid' ? 'Đã thanh toán' : 'Chưa thanh toán')}
@@ -510,6 +527,10 @@ function renderBillsTable(bills) {
                 <div class="mobile-card-row">
                     <span class="mobile-card-label">Đã thanh toán:</span>
                     <span class="mobile-card-value">${bill.isTerminationBill ? '-' : formatMoney(bill.paidAmount || 0)}</span>
+                </div>
+                <div class="mobile-card-row">
+                    <span class="mobile-card-label">Sổ quỹ:</span>
+                    <span class="mobile-card-value ${bill.isTerminationBill || fund.assigned ? '' : 'text-red-600'}">${bill.isTerminationBill ? '-' : (fund.detail ? `${fund.name} - ${fund.detail}` : fund.name)}</span>
                 </div>
                 <div class="mobile-card-row">
                     <span class="mobile-card-label">Trạng thái:</span>
