@@ -32,6 +32,7 @@ const BANK_BINS = {
     'Cake': '546034',
     'Timo': '963388',
     'Ubank': '546035',
+    'MoMo': '971025',
     // Không có trong ô chọn, giữ cho sổ quỹ cũ nếu có
     'HSBC': '458761',
     'StandardChartered': '970410',
