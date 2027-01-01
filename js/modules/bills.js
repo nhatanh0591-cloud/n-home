@@ -128,6 +128,7 @@ const filterMonthEl = document.getElementById('filter-bill-month');
 const filterYearEl = document.getElementById('filter-bill-year');
 const filterStatusEl = document.getElementById('filter-bill-status');
 const filterApprovalEl = document.getElementById('filter-bill-approval');
+const filterAccountEl = document.getElementById('filter-bill-account');
 const searchEl = document.getElementById('bill-search');
 const selectAllCheckbox = document.getElementById('select-all-bills');
 
@@ -178,6 +179,9 @@ export function initBills() {
     document.addEventListener('store:contracts:updated', () => {
         applyBillFilters();
     });
+    document.addEventListener('store:accounts:updated', () => {
+        loadBillFilterOptions();
+    });
 
     // Lắng nghe sự kiện click trên toàn trang
     document.body.addEventListener('click', handleBodyClick);
@@ -209,6 +213,7 @@ export function initBills() {
     filterYearEl.addEventListener('change', applyBillFilters);
     filterStatusEl.addEventListener('change', applyBillFilters);
     filterApprovalEl.addEventListener('change', applyBillFilters);
+    filterAccountEl.addEventListener('change', applyBillFilters);
     searchEl.addEventListener('input', applyBillFilters);
 
     // Lắng nghe select all
@@ -256,6 +261,7 @@ function applyBillFilters() {
     const yearFilter = filterYearEl.value;
     const statusFilter = filterStatusEl.value;
     const approvalFilter = filterApprovalEl.value;
+    const accountFilter = filterAccountEl.value;
     const searchText = searchEl.value.toLowerCase();
 
     if (buildingFilter) {
@@ -302,6 +308,16 @@ function applyBillFilters() {
         } else if (approvalFilter === 'unapproved') {
             bills = bills.filter(bill => bill.approved !== true);
         }
+    }
+    if (accountFilter) {
+        // Sổ quỹ của hóa đơn lấy theo hợp đồng, không có thì theo tòa nhà
+        const accountIds = new Set(getAccounts().map(a => a.id));
+        bills = bills.filter(bill => {
+            const accountId = getBillAccountId(bill);
+            // "Chưa gán" gồm cả hóa đơn trỏ tới sổ quỹ đã bị xóa
+            if (accountFilter === '__unassigned__') return !accountIds.has(accountId);
+            return accountId === accountFilter;
+        });
     }
     if (searchText) {
         const buildings = getBuildings();
@@ -652,6 +668,17 @@ function loadBillFilterOptions() {
         filterBuildingEl.innerHTML += `<option value="${building.id}">${building.code}</option>`;
     });
     filterBuildingEl.value = currentBuilding;
+    
+    // Cập nhật sổ quỹ
+    const currentAccount = filterAccountEl.value;
+    filterAccountEl.innerHTML = '<option value="">Tất cả sổ quỹ</option><option value="__unassigned__">Chưa gán</option>';
+    getAccounts().forEach(account => {
+        const displayText = account.bank === 'Cash' ? 'Tiền mặt' : `${account.bank} - ${account.accountHolder || account.accountNumber || 'Chưa rõ'}`;
+        filterAccountEl.innerHTML += `<option value="${account.id}">${displayText}</option>`;
+    });
+    filterAccountEl.value = currentAccount;
+    // Sổ quỹ đang chọn đã bị xóa -> quay về "Tất cả"
+    if (filterAccountEl.selectedIndex === -1) filterAccountEl.value = '';
     
     syncDefaultYearFilter();
     
