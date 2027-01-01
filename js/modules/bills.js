@@ -1,7 +1,7 @@
     // js/modules/bills.js
 
 import { db, addDoc, setDoc, doc, deleteDoc, collection, serverTimestamp, query, where, getDocs, orderBy } from '../firebase.js';
-import { getBills, getBuildings, getCustomers, getContracts, getServices, getAccounts, getTransactionCategories, getState, saveToCache, updateInLocalStorage, deleteFromLocalStorage } from '../store.js';
+import { getBills, getBuildings, getCustomers, getContracts, getServices, getAccounts, getTransactions, getTransactionCategories, getState, saveToCache, updateInLocalStorage, deleteFromLocalStorage } from '../store.js';
 import { 
     showToast, openModal, closeModal, 
     formatDateDisplay, convertToDateInputFormat, parseDateInput, parseFormattedNumber, formatMoney, 
@@ -49,14 +49,41 @@ function getBillAccountId(bill, building = null) {
 }
 
 /**
- * Tên sổ quỹ của hóa đơn để hiện ở danh sách: dòng chính là ngân hàng, dòng phụ là chủ tài khoản.
+ * Gom sổ quỹ đã thực nhận tiền theo từng hóa đơn, đọc từ phiếu thu đã duyệt: billId -> Set<accountId>
  */
-function getBillAccountLabel(bill, building, accounts) {
-    const accountId = getBillAccountId(bill, building);
-    const account = accountId ? accounts.find(a => a.id === accountId) : null;
-    if (!account) return { name: 'Chưa gán', detail: '', assigned: false };
-    if (account.bank === 'Cash') return { name: 'Tiền mặt', detail: '', assigned: true };
-    return { name: account.bank, detail: account.accountHolder || account.accountNumber || 'Chưa rõ', assigned: true };
+function getCollectedAccountMap() {
+    const map = new Map();
+    (getTransactions() || []).forEach(t => {
+        if (!t.billId || t.type !== 'income' || !t.approved || !t.accountId) return;
+        if (!map.has(t.billId)) map.set(t.billId, new Set());
+        map.get(t.billId).add(t.accountId);
+    });
+    return map;
+}
+
+/**
+ * Các sổ quỹ để hiện và lọc hóa đơn: đã thu (kể cả một phần) thì theo sổ quỹ thực nhận tiền,
+ * chưa thu thì theo sổ quỹ được gán. Mã QR không dùng hàm này mà vẫn theo sổ quỹ được gán.
+ */
+function getBillFundIds(bill, collectedMap) {
+    const hasPayment = bill.status === 'paid' || (bill.paidAmount || 0) > 0;
+    const collected = hasPayment ? collectedMap.get(bill.id) : null;
+    if (collected) return [...collected];
+    const assignedId = getBillAccountId(bill);
+    return assignedId ? [assignedId] : [];
+}
+
+/**
+ * Tên các sổ quỹ của hóa đơn để hiện ở danh sách: dòng chính là ngân hàng, dòng phụ là chủ tài khoản.
+ */
+function getBillFundLabels(bill, collectedMap, accounts) {
+    const labels = getBillFundIds(bill, collectedMap)
+        .map(id => accounts.find(a => a.id === id))
+        .filter(Boolean)
+        .map(account => account.bank === 'Cash'
+            ? { name: 'Tiền mặt', detail: '', assigned: true }
+            : { name: account.bank, detail: account.accountHolder || account.accountNumber || 'Chưa rõ', assigned: true });
+    return labels.length > 0 ? labels : [{ name: 'Chưa gán', detail: '', assigned: false }];
 }
 
 /**
@@ -194,6 +221,10 @@ export function initBills() {
     document.addEventListener('store:accounts:updated', () => {
         loadBillFilterOptions();
     });
+    // Sửa/xóa phiếu thu có thể làm hóa đơn đổi sổ quỹ
+    document.addEventListener('store:transactions:updated', () => {
+        applyBillFilters();
+    });
 
     // Lắng nghe sự kiện click trên toàn trang
     document.body.addEventListener('click', handleBodyClick);
@@ -322,13 +353,14 @@ function applyBillFilters() {
         }
     }
     if (accountFilter) {
-        // Sổ quỹ của hóa đơn lấy theo hợp đồng, không có thì theo tòa nhà
+        // Đã thu thì theo sổ quỹ thực nhận tiền, chưa thu thì theo sổ quỹ được gán
+        const collectedMap = getCollectedAccountMap();
         const accountIds = new Set(getAccounts().map(a => a.id));
         bills = bills.filter(bill => {
-            const accountId = getBillAccountId(bill);
+            const fundIds = getBillFundIds(bill, collectedMap);
             // "Chưa gán" gồm cả hóa đơn trỏ tới sổ quỹ đã bị xóa
-            if (accountFilter === '__unassigned__') return !accountIds.has(accountId);
-            return accountId === accountFilter;
+            if (accountFilter === '__unassigned__') return !fundIds.some(id => accountIds.has(id));
+            return fundIds.includes(accountFilter);
         });
     }
     if (searchText) {
@@ -442,13 +474,14 @@ function renderBillsTable(bills) {
     const buildings = getBuildings();
     const customers = getCustomers();
     const accounts = getAccounts();
+    const collectedMap = getCollectedAccountMap();
     
     billsToShow.forEach(bill => {
         const building = buildings.find(b => b.id === bill.buildingId);
         const customer = customers.find(c => c.id === bill.customerId);
         const billNumber = `INV${(bill.id || '').slice(-6).toUpperCase()}`;
         const isApproved = bill.approved === true;
-        const fund = getBillAccountLabel(bill, building, accounts);
+        const funds = getBillFundLabels(bill, collectedMap, accounts);
         
         const tr = document.createElement('tr');
         tr.className = 'border-b hover:bg-gray-50';
@@ -483,8 +516,9 @@ function renderBillsTable(bills) {
             <td class="py-4 px-4">${bill.isTerminationBill ? '-' : formatMoney(bill.totalAmount)}</td>
             <td class="py-4 px-4">${bill.isTerminationBill ? '-' : formatMoney(bill.paidAmount || 0)}</td>
             <td class="py-4 px-4">
-                ${bill.isTerminationBill ? '-' : `<div class="${fund.assigned ? 'font-medium' : 'text-red-600'}">${fund.name}</div>
-                ${fund.detail ? `<div class="text-sm text-gray-500">${fund.detail}</div>` : ''}`}
+                ${bill.isTerminationBill ? '-' : funds.map(fund => `
+                <div class="${fund.assigned ? 'font-medium' : 'text-red-600'}">${fund.name}</div>
+                ${fund.detail ? `<div class="text-sm text-gray-500">${fund.detail}</div>` : ''}`).join('')}
             </td>
             <td class="py-4 px-4">
                 <span class="px-2 py-1 rounded-full text-xs font-medium ${bill.isTerminationBill ? (bill.approved ? 'bg-gray-100 text-gray-800' : 'bg-orange-100 text-orange-800') : (bill.status === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800')}">
@@ -530,7 +564,7 @@ function renderBillsTable(bills) {
                 </div>
                 <div class="mobile-card-row">
                     <span class="mobile-card-label">Sổ quỹ:</span>
-                    <span class="mobile-card-value ${bill.isTerminationBill || fund.assigned ? '' : 'text-red-600'}">${bill.isTerminationBill ? '-' : (fund.detail ? `${fund.name} - ${fund.detail}` : fund.name)}</span>
+                    <span class="mobile-card-value ${bill.isTerminationBill || funds[0].assigned ? '' : 'text-red-600'}">${bill.isTerminationBill ? '-' : funds.map(fund => fund.detail ? `${fund.name} - ${fund.detail}` : fund.name).join('<br>')}</span>
                 </div>
                 <div class="mobile-card-row">
                     <span class="mobile-card-label">Trạng thái:</span>
