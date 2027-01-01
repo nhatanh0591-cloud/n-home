@@ -558,7 +558,7 @@
             </div>
         </div>
 
-        <!-- Thông báo lưu ý thanh toán: hiện mỗi lần mở app, phải bấm nút mới đóng -->
+        <!-- Thông báo lưu ý thanh toán: hiện mỗi lần mở app khi khách còn nợ hóa đơn không có mã QR chuyển khoản, phải bấm nút mới đóng -->
         <div id="payment-notice" tabindex="-1" role="alertdialog" aria-modal="true" aria-labelledby="payment-notice-title" aria-describedby="payment-notice-message payment-notice-warning"
              style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 9000; outline: none; display: none; overflow-y: auto; overscroll-behavior: contain; padding: 20px;">
             <div style="background: white; border-radius: 20px; padding: 28px 22px 22px; margin: auto; width: 100%; max-width: 360px; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,0.3);">
@@ -2740,6 +2740,46 @@
             notice.focus({ preventScroll: true });
         }
 
+        // Hóa đơn có tài khoản ngân hàng tạo được mã QR chưa (tài khoản riêng của hợp đồng, không có thì theo tòa nhà)
+        async function billHasPaymentQR(bill, contractsList) {
+            let accountId = getBillAccountId(bill, null, contractsList);
+            if (!accountId && bill.buildingId) {
+                const buildingSnap = await getDocs(query(collection(db, 'buildings'), where('__name__', '==', bill.buildingId)));
+                accountId = !buildingSnap.empty ? buildingSnap.docs[0].data().accountId : '';
+            }
+            if (!accountId) return false;
+            const accountSnap = await getDocs(query(collection(db, 'accounts'), where('__name__', '==', accountId)));
+            if (accountSnap.empty) return false;
+            const account = accountSnap.docs[0].data();
+            return account.bank !== 'Cash' && !!account.accountNumber && !!getBankBin(account.bank);
+        }
+
+        // Chỉ nhắc khách còn nợ hóa đơn mà hóa đơn đó không có mã QR (tiền mặt / chưa gán số tài khoản).
+        // Luôn đọc mới từ server vì admin có thể vừa thu tiền hoặc vừa gán tài khoản
+        async function checkPaymentNotice(customerId) {
+            try {
+                const [billsSnap, contractsSnap] = await Promise.all([
+                    getDocs(query(collection(db, 'bills'), where('customerId', '==', customerId))),
+                    getDocs(query(collection(db, 'contracts'), where('representativeId', '==', customerId)))
+                ]);
+                const contractsList = contractsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+                const unpaidBills = billsSnap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .filter(b => b.approved === true && !b.isTerminationBill && b.status !== 'paid' &&
+                        (b.totalAmount || 0) - (b.paidAmount || 0) > 0);
+
+                const hasQR = await Promise.all(unpaidBills.map(b => billHasPaymentQR(b, contractsList)));
+                if (currentUser?.id !== customerId) return; // Khách đã đăng xuất trong lúc chờ
+                if (hasQR.includes(false)) {
+                    showPaymentNotice();
+                } else {
+                    document.getElementById('payment-notice').style.display = 'none';
+                }
+            } catch (error) {
+                console.error('Lỗi kiểm tra thông báo thanh toán:', error);
+            }
+        }
+
         document.getElementById('payment-notice-btn').addEventListener('click', () => {
             document.getElementById('payment-notice').style.display = 'none';
         });
@@ -2749,7 +2789,7 @@
             if (document.hidden) {
                 appHiddenAt = Date.now();
             } else if (currentUser && appHiddenAt && Date.now() - appHiddenAt >= PAYMENT_NOTICE_REOPEN_MS) {
-                showPaymentNotice();
+                checkPaymentNotice(currentUser.id);
             }
         });
 
@@ -2799,7 +2839,7 @@
             // Hiện giao diện ngay, chưa cần đợi data
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('home-screen').classList.remove('hidden');
-            showPaymentNotice();
+            checkPaymentNotice(customer.id); // Chạy song song, không chặn việc tải dữ liệu
             
             // Load data trong background
             await loadUserData(customer.id);
@@ -3555,11 +3595,11 @@
         }
 
         // Tài khoản nhận tiền của hóa đơn: hợp đồng có tài khoản riêng thì dùng, không thì theo tòa nhà
-        function getBillAccountId(bill, building) {
+        function getBillAccountId(bill, building, contractsList = contracts) {
             if (!bill) return '';
-            let contract = bill.contractId ? contracts.find(c => c.id === bill.contractId) : null;
+            let contract = bill.contractId ? contractsList.find(c => c.id === bill.contractId) : null;
             if (!contract) {
-                const candidates = contracts.filter(c =>
+                const candidates = contractsList.filter(c =>
                     c.buildingId === bill.buildingId &&
                     String(c.room) === String(bill.room) &&
                     (c.representativeId === bill.customerId ||
