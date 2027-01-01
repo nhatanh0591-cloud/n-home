@@ -428,6 +428,7 @@
             width: 100%;
             max-width: 400px;
             height: 100vh;
+            height: 100dvh; /* chiều cao thật đang thấy, đã trừ thanh địa chỉ trình duyệt */
             overflow-y: auto;
             z-index: 1000;
         }
@@ -1145,7 +1146,7 @@
         </div>
 
         <!-- Bill Detail Screen -->
-        <div id="bill-detail-screen" class="hidden bg-gray-100 flex flex-col" style="height:100vh;">
+        <div id="bill-detail-screen" class="hidden bg-gray-100 flex flex-col">
             <!-- Header -->
             <div class="bg-green-600 text-white px-4 py-4 flex items-center justify-between flex-shrink-0">
                 <button onclick="closeBillDetail()" class="w-8 h-8 flex items-center justify-center">
@@ -1158,13 +1159,11 @@
             </div>
 
             <!-- Content -->
-            <div class="px-3 pt-4 pb-2 flex-1 flex flex-col overflow-y-auto">
-                <!-- Khoảng trống trên 1 phần, dưới 2 phần: hóa đơn nằm hơi cao hơn giữa màn hình; hóa đơn dài thì tự co về 0 -->
-                <div style="flex:1 0 0;"></div>
-                <div id="bill-detail-content" class="flex-shrink-0">
+            <div class="px-3 py-3 flex-1 flex flex-col overflow-y-auto">
+                <!-- my-auto: khoảng trống trên và dưới bằng nhau; hóa đơn dài thì tự co về 0 và cuộn được -->
+                <div id="bill-detail-content" class="my-auto flex-shrink-0">
                     <!-- Bill detail content -->
                 </div>
-                <div style="flex:2 0 0;"></div>
             </div>
         </div>
     </div>
